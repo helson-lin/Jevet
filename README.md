@@ -1,171 +1,97 @@
 <div align="center">
 
-<img src="app/assets/icons/logo.svg" width="96" height="96" alt="Foldjay" />
+<img src="app/assets/icons/logo.svg" width="88" height="88" alt="Foldjay" />
 
-# Foldjay 叠羽
+# Foldjay
 
-在本机为图片抠图、压缩、转换格式和调整尺寸。免费开源，支持批量处理。
+A free, open-source native desktop studio for offline AI background removal, image compression, format conversion, and resizing.
 
-[![GitHub license](https://img.shields.io/github/license/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/blob/main/LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/network)
-[![GitHub issues](https://img.shields.io/github/issues/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/issues)
+[![Release](https://img.shields.io/github/v/release/helson-lin/Jevet?include_prereleases&style=flat-square)](https://github.com/helson-lin/Jevet/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/helson-lin/Jevet/total?style=flat-square)](https://github.com/helson-lin/Jevet/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/helson-lin/Jevet/build.yml?branch=main&style=flat-square)](https://github.com/helson-lin/Jevet/actions/workflows/build.yml)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue?style=flat-square)](#requirements)
+[![License](https://img.shields.io/github/license/helson-lin/Jevet?style=flat-square)](LICENSE)
 
-[English](README.en.md) | [中文](README.md)
+**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
 </div>
 
 ---
 
-## ⚠️ 重要声明
+## Features
 
-**Foldjay 是完全免费的开源软件，任何人都可以永久免费使用！**
+- **Offline AI Background Removal**: 6 built-in segmentation models with high-resolution RGB-preserving cutout compositing, live split-view comparison, optional hard-edge cutoff threshold, and solid backdrop swatches.
+- **Hardware-Accelerated Inference**: Uses the ONNX Runtime 1.21.0 C API with **CoreML** on macOS, **DirectML** on Windows, and **CUDA** on Linux, automatically falling back to CPU when a GPU provider is unavailable.
+- **Image Compression, Conversion & Resizing**: Export to PNG, JPEG, WebP, BMP, GIF, QOI, and ICO (plus HEIC, HEIF, AVIF, and TIFF input on macOS) with quality controls, Lanczos scaling, and aspect-ratio lock.
+- **Batch Queue Workflow**: Drag and drop or pick multiple images into a shared queue across all four tools, with instant switching, single or batch export, and undo support.
+- **Native Desktop Experience**: Built with [NSH](https://nsh.dev) on native OS widgets (AppKit, Win32, GTK 4) and a compact [Blood](https://github.com/anomalyco/blood) native core (`jevet_core`), localized in English, Simplified Chinese, and Japanese with System / Light / Dark themes.
 
-- 🚫 **切勿为此软件付费**！如有人向您收费，请立即[举报](https://github.com/helson-lin/Jevet/issues)
-- 💝 如果这个软件对您有帮助，欢迎 [Star ⭐](https://github.com/helson-lin/Jevet) 支持项目
-- 🤝 欢迎贡献代码、反馈问题或建议功能改进
+## Built-in Models
 
-## ✨ 功能特性
+Models are downloaded on demand inside **Settings → AI Models** and verified with RFC 1321 MD5 checksums:
 
-### 🖼️ 图片转码 / 压缩 / 尺寸调整
-- **多格式支持**：PNG、JPEG、WEBP、BMP、GIF、QOI、ICO（macOS 支持 HEIC 输入）
-- **灵活参数**：质量控制、尺寸缩放与裁剪模式（`contain` / `cover` / `fill` / `inside`）、透明背景填充
-- **批量处理**：原生并行处理多张图片，快速预览与一键导出
+| Model | Input Resolution | Size | Best For |
+| --- | --- | --- | --- |
+| `silueta` | 320×320 | 44.2 MB | Fast & lightweight for everyday objects |
+| `rmbg-1.4` | 1024×1024 | 176 MB | Best all-around accuracy for people, hair, and products (Recommended) |
+| `u2net` | 320×320 | 176 MB | General-purpose balance of speed and quality |
+| `u2net_human_seg` | 320×320 | 176 MB | Portrait and full-body human segmentation |
+| `isnet-general-use` | 1024×1024 | 176 MB | High-resolution details, fine edges, and fur |
+| `bria-rmbg-2.0` | 1024×1024 | 1.02 GB | Studio-grade edge precision (higher memory usage) |
 
-### 🎯 AI 智能抠图（离线）
-- **内置多模型目录**：
-  - `rmbg-1.4` - 综合效果优秀，适用于人物、动物、物体
-  - `bria-rmbg-2.0` - 精度更高，适合高质量抠图
-  - `u2net` - 通用场景预训练模型，速度与质量均衡
-  - `u2net_human_seg` - 针对人像分割优化
-  - `silueta` - 轻量版模型（约 44 MB），启动与推理快
-  - `isnet-general-use` - 新一代通用前景分割模型
-- **硬件加速推理**：基于 ONNX Runtime C API，支持 **CoreML**（macOS）、**DirectML**（Windows）、**CUDA**（Linux），并自动回退 CPU
-- **智能模型管理**：应用内下载、RFC 1321 MD5 完整性校验、高分辨率保留原图 RGB 抠图
+## Installation
 
-### 🛠️ 原生桌面体验
-- **原生 UI 架构**：基于 **NSH（Native Shell）** 渲染原生窗口（macOS AppKit / Windows Win32 / Linux GTK4）
-- **低内存占用**：核心图像处理与推理封装为单个 **Blood `cdylib`** 原生动态库（`jevet_core`）
-- **国际化与主题**：中英文界面切换、明暗主题切换
+Download the latest release from [GitHub Releases](https://github.com/helson-lin/Jevet/releases):
 
-## 💻 系统要求
-
-| 系统 | 说明 | 硬件加速 |
+| Platform | Package | Notes |
 | --- | --- | --- |
-| 🍎 **macOS** | macOS 12+（Apple Silicon / Intel） | CoreML / CPU |
-| 🪟 **Windows** | Windows 10+（x64） | DirectML / CPU |
-| 🐧 **Linux** | x64 桌面发行版（GTK4） | CUDA / CPU |
+| **macOS (Apple Silicon)** | `Foldjay-macos-arm64.dmg` / `.zip` | Drag `Foldjay.app` into `Applications` |
+| **Windows (x64)** | `Foldjay-setup.exe` | Standard Windows installer (Recommended) |
+| **Windows (x64)** | `Foldjay-windows-x64.zip` | Portable build, extract and run |
 
-- **内存**：建议 8 GB+（使用 `bria-rmbg-2.0` 等大模型建议 16 GB）
-- **磁盘空间**：至少预留 2 GB 用于存放离线 AI 模型
+After launching Foldjay, follow the onboarding guide or open **Settings → AI Models** to download a cutout model.
 
-## 🚀 快速开始
+> [!TIP]
+> Pre-release macOS builds are ad-hoc signed. If macOS Gatekeeper blocks the first launch, right-click `Foldjay.app` → **Open**, or run `xattr -cr /Applications/Foldjay.app`.
 
-### 下载安装包（推荐）
-1. 前往 [Releases 页面](https://github.com/helson-lin/Jevet/releases) 下载对应平台产物：
-   - **macOS**：`Foldjay-macos-arm64.dmg`（或 `.zip`）
-   - **Windows**：`Foldjay-setup.exe`（安装程序）或 `Foldjay-windows-x64.zip`（便携版）
-2. 安装并启动应用
-3. 在应用内下载所需的 AI 模型即可离线使用
+## Requirements
 
-### 从源码运行
+| OS | Minimum Version | Acceleration |
+| --- | --- | --- |
+| **macOS** | macOS 12+ (Apple Silicon / Intel) | CoreML / CPU |
+| **Windows** | Windows 10+ (x64) | DirectML / CPU |
+| **Linux** | x64 desktop with GTK 4 | CUDA / CPU |
 
-开发前置依赖：
-1. **Blood `v0.0.25+`**：https://github.com/anomalyco/blood
-2. **NSH CLI**：https://nsh.dev
-3. **Rust / Cargo**：https://rustup.rs
+- **Memory**: 8 GB+ recommended (16 GB recommended for `bria-rmbg-2.0`)
+- **Disk Space**: 2 GB+ free space for offline AI models
 
-#### macOS / Linux
-```bash
-git clone https://github.com/helson-lin/Jevet.git Foldjay
-cd Foldjay
+## Privacy & Offline Design
 
-# 编译 Blood 核心库、下载 ONNX Runtime 1.21.0 与默认 silueta 模型
-./app/scripts/setup-local.sh
+- **100% Local Processing**: Every image decode, resize, conversion, and AI cutout runs locally on your machine. No images or telemetry are ever uploaded.
+- **Explicit Network Access Only**: Network requests occur only when you explicitly download a model or open an external link.
+- **Free & Open Source**: Foldjay is completely free under AGPL-3.0. Do not pay third parties for this software; report unauthorized paid copies in [Issues](https://github.com/helson-lin/Jevet/issues).
 
-# 启动应用
-cd app && nsh run
-```
-
-#### Windows（PowerShell）
-```powershell
-git clone https://github.com/helson-lin/Jevet.git Foldjay
-cd Foldjay
-
-# 编译 Blood 核心 DLL、下载 ONNX Runtime 1.21.0 与默认 silueta 模型
-.\app\scripts\setup-local.ps1
-
-# 启动应用
-cd app
-nsh run
-```
-
-### 打包发布
-
-详见 [app/README.md](app/README.md) 与 [.github/workflows/build.yml](.github/workflows/build.yml)：
-
-```bash
-cd app
-nsh check
-nsh package --target macos --out dist   # 或 windows / linux
-```
-
-> 打包后需将 `libjevet_core.{dylib,dll,so}` 与 `libonnxruntime.{dylib,dll,so}` 放入应用包内（macOS 放于 `Contents/Frameworks/`，Windows 放于 `Foldjay.exe` 同级目录；Windows 若需生成包含 DLL 的安装程序，使用 Inno Setup `ISCC.exe` 重新编译 `app\dist\Foldjay.iss`）。
-
-## 📁 项目结构
+## Architecture
 
 ```text
-Foldjay/
-├── app/                         # NSH 原生桌面客户端（TSX + Tailwind）
-│   ├── App.tsx                  # 应用入口
-│   ├── nsh.json                 # NSH 应用配置
-│   ├── src/                     # 界面组件、状态管理与国际化
-│   ├── ext/jevet-native/        # Rust nshm 桥接层（动态加载 jevet_core）
-│   ├── assets/                  # 图标与应用资源
-│   └── scripts/                 # 本地环境准备与编译脚本
-├── core/                        # Blood 原生核心库（cdylib）
-│   ├── src/                     # 图像处理、ONNX 抠图、MD5、模型管理
-│   ├── csrc/ort_shim.c          # ONNX Runtime C API 适配层
-│   └── tests/                   # C-ABI 集成测试
-├── design/                      # 品牌与视觉设计稿
-└── .github/workflows/build.yml  # macOS & Windows 自动构建与发布流水线
+app/App.tsx + app/src/             NSH native desktop UI (TSX + Tailwind)
+   │
+   ▼
+app/ext/jevet-native/              Rust nshm bridge (blocking pool + libloading)
+   │
+   ▼
+core/ (jevet_core cdylib)          Blood v0.0.25 core (image ops, MD5, model catalog)
+   │
+   ▼
+ONNX Runtime 1.21.0 (C API)        Dynamic loading (CoreML / DirectML / CUDA / CPU)
 ```
 
-更多开发与 API 细节请参阅 [app/README.md](app/README.md) 和 [core/README.md](core/README.md)。
+For implementation details, see [app/README.md](app/README.md) and [core/README.md](core/README.md).
 
-## 🛠️ 技术栈
+## Building from Source & Contributing
 
-- **客户端框架**：[NSH (Native Shell)](https://nsh.dev)（TSX + Tailwind，原生桌面渲染）
-- **原生桥接**：Rust `nshm` + `libloading`
-- **核心引擎**：[Blood](https://github.com/anomalyco/blood) (`jevet_core` C11 ABI `cdylib`)
-- **AI 推理**：[ONNX Runtime](https://onnxruntime.ai/)（1.21.0 C API）
+See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites (Blood, NSH, Rust), local setup scripts, test commands (`nsh check`, `nsh build`, `nsh test`), and macOS/Windows packaging instructions.
 
-## ❓ 常见问题
+## License
 
-<details>
-<summary><strong>Q：所有图片处理都在本地完成吗？会上传数据吗？</strong></summary>
-
-**A：** 是的，Foldjay 完全离线运行。所有图片转码、压缩和 AI 抠图均在本地设备完成，不会上传您的任何图片或隐私数据（仅在您主动下载模型时访问模型下载地址）。
-</details>
-
-<details>
-<summary><strong>Q：模型下载慢或失败怎么办？</strong></summary>
-
-**A：** 可检查网络环境，或手动下载对应 `.onnx` 模型放到应用设置中指定的模型目录，程序会自动执行 MD5 校验。
-</details>
-
-<details>
-<summary><strong>Q：大图抠图内存占用过高怎么办？</strong></summary>
-
-**A：** 建议切换为轻量模型（如 `silueta` 或 `u2net`），并减少同时处理的图片数量。
-</details>
-
-## 📄 开源协议
-
-本项目基于 [AGPL-3.0](LICENSE) 协议开源。
-
-## 📞 联系与反馈
-
-- **项目仓库**：[github.com/helson-lin/Jevet](https://github.com/helson-lin/Jevet)
-- **问题反馈**：[Issues](https://github.com/helson-lin/Jevet/issues)
-- **维护者**：[@helson-lin](https://github.com/helson-lin)
+Released under the [GNU AGPL v3.0](LICENSE).

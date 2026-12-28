@@ -562,19 +562,18 @@ mod tests {
         assert!(st.core_loaded);
         assert_eq!(st.core_version, "0.1.0");
 
-        // Probe the repository's sample JPEG (`spon.jpg`) via Blood cdylib
-        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
+        // Probe the app icon PNG (`app/assets/icon-macos.png`) via Blood cdylib
+        let app_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .parent()
             .unwrap()
             .to_path_buf();
-        let sample = repo_root.join("spon.jpg");
+        let sample = app_root.join("assets").join("icon-macos.png");
         if sample.is_file() {
-            let info = ffi::probe_image_file(sample.to_str().unwrap()).expect("probe spon.jpg");
-            assert_eq!(info.format, "jpeg");
+            let info =
+                ffi::probe_image_file(sample.to_str().unwrap()).expect("probe icon-macos.png");
+            assert_eq!(info.format, "png");
             assert!(info.width > 0 && info.height > 0);
 
             let out = std::env::temp_dir().join("jevet_native_rust_test.webp");
@@ -591,7 +590,7 @@ mod tests {
                     bg_hex: None,
                 }),
             )
-            .expect("compress spon.jpg -> webp");
+            .expect("compress icon-macos.png -> webp");
             assert_eq!(res.format, "webp");
             assert!(res.out_w <= 320 && res.out_h <= 320);
             assert!(res.out_bytes > 0);

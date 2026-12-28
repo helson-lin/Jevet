@@ -5,16 +5,16 @@ Cross-platform **Native Shell (NSH)** desktop client written in **TSX + Tailwind
 ## Layered Architecture
 
 ```text
-app/App.tsx + app/src/{ui,store,pages}/      TSX + Tailwind (QuickJS)
+app/App.tsx + app/src/{components,ui,store}/  TSX + Tailwind (QuickJS)
    │  typed imports from "jevet-native" (.nsh/types/jevet-native.d.ts)
    ▼
-app/ext/jevet-native/                        Thin Rust nshm bridge
+app/ext/jevet-native/                         Thin Rust nshm bridge
    │  nsh_core::prelude::blocking(...) + libloading + RAII BloodThreadGuard
    ▼
-core/dist/libjevet_core.{dylib,so,dll}       Blood v0.0.25 cdylib (~1.6 MB)
+core/dist/{libjevet_core.{dylib,so},jevet_core.dll}  Blood v0.0.25 cdylib (~1.5 MB)
    │  pure-Blood pkg/image + RFC 1321 MD5 + dlopen/LoadLibraryW
    ▼
-libonnxruntime.{dylib,so,dll}                ONNX Runtime C API (CPU / CoreML / DirectML / CUDA)
+{libonnxruntime.{dylib,so},onnxruntime.dll}   ONNX Runtime C API (CPU / CoreML / DirectML / CUDA)
 ```
 
 ## Run Locally on Your Computer
@@ -81,4 +81,4 @@ nsh package --target windows
 nsh package --target linux
 ```
 
-Place `libjevet_core.{dylib,dll,so}` and `libonnxruntime.{dylib,dll,so}` next to the app binary (or in `Contents/Frameworks/` on macOS); `ext/jevet-native` loads them dynamically without `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`.
+Place the compiled `jevet_core` and `onnxruntime` shared libraries next to the app binary (or in `Contents/Frameworks/` on macOS, then ad-hoc re-sign the `.app`); `ext/jevet-native` loads them dynamically without `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`. On Windows, copy `jevet_core.dll` and `onnxruntime*.dll` beside `app\dist\Foldjay\Foldjay.exe` and recompile `app\dist\Foldjay.iss` with Inno Setup (`ISCC.exe`) so `Foldjay-setup.exe` includes all native libraries (see `../.github/workflows/build.yml`).
