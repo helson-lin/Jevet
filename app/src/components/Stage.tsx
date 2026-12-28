@@ -1,6 +1,7 @@
 import { Image, ShaderEffect, ShaderTransition, signal, Text, View } from "nsh";
 import { Button as BaseButton, Slider as BaseSlider } from "nsh/base";
 import { PROVIDER_NAMES } from "../executionProvider";
+import { uriToLocalPath } from "../fileUri";
 import { t } from "../i18n";
 import {
   activeTool,
@@ -28,16 +29,6 @@ import {
   motion,
   Spinner,
 } from "../ui";
-
-function uriToLocalPath(uri: string): string {
-  if (!uri.startsWith("file://")) return uri;
-  const raw = uri.slice("file://".length);
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
 
 export function Stage(props: { onPickFiles: () => void }) {
   const draggingFiles = signal(false);

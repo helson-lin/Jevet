@@ -37,10 +37,12 @@ export function Sidebar(props: { onPickFiles: () => void }) {
   return (
     <View class="w-56 m-2 mr-0 justify-between rounded-2xl border border-sidebar-border bg-sidebar px-2.5 overflow-hidden">
       <View class="flex-1 min-h-0">
-        {/* Draggable top strip centered with macOS traffic lights (y = 26pt) or Windows 56pt header (y = 28pt) */}
+        {/* Draggable top strip: right-aligned on macOS (clears traffic lights), left-aligned on Windows/Linux */}
         <View
           desktop={{ windowDrag: true }}
-          class={`${platform.os === "macos" ? "h-9" : "h-9.5"} flex-row items-center justify-end`}
+          class={`${
+            platform.os === "macos" ? "h-9 justify-end" : "h-9.5 justify-start pl-1"
+          } flex-row items-center`}
         >
           <BaseButton
             accessibilityLabel={t("sidebar")}

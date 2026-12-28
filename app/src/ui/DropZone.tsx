@@ -1,17 +1,8 @@
 import { signal, Text, View } from "nsh";
+import { uriToLocalPath } from "../fileUri";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { motion } from "./motion";
-
-function uriToLocalPath(uri: string): string {
-  if (!uri.startsWith("file://")) return uri;
-  const raw = uri.slice("file://".length);
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
 
 export function DropZone(props: {
   title: string;

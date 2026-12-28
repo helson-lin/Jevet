@@ -10,6 +10,7 @@ import {
 } from "jevet-native";
 import { batch, setColorScheme, signal, Storage } from "nsh";
 import { DEFAULT_PROVIDER, type ExecutionProvider, GPU_PROVIDER, normalizeProvider } from "../executionProvider";
+import { uriToLocalPath } from "../fileUri";
 import { type I18nKey, type Locale, locale, t } from "../i18n";
 import { easeLayout } from "../ui/motion";
 
@@ -820,7 +821,8 @@ export async function addFiles(paths: string[]): Promise<void> {
   const existing = new Set(queue().map((item) => item.inputPath));
   const fresh: QueueItem[] = [];
   let skippedUnsupported = 0;
-  for (const p of paths) {
+  for (const rawPath of paths) {
+    const p = uriToLocalPath(rawPath);
     if (!p || existing.has(p)) continue;
     if (!isSupportedImagePath(p)) {
       skippedUnsupported += 1;

@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { uriToLocalPath } from "./src/fileUri";
 
 const MOCK_CORE_STATUS = {
   coreLoaded: true,
@@ -217,10 +218,16 @@ for (const { width, caption, locale, choose, first, last, more, toggle, reset } 
 
     const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
 
-    // Empty state + collapsed sidebar: toggle icon and title share the 56pt titleBar centerline (28pt).
+    // Open sidebar on Windows: toggle icon is left-aligned and shares the 28pt centerline.
+    const openToggle = app.layout(toggle)!;
+    expect(openToggle.x).toBeLessThan(40);
+    expect(Math.abs(centerY(openToggle) - 28)).toBeLessThanOrEqual(1);
+
+    // Empty state + collapsed sidebar: toggle icon stays aligned with the open toggle and title (28pt).
     await app.press(toggle);
     const collapsedToggle = app.layout(toggle)!;
     const emptyTitle = app.layout("header-title")!;
+    expect(Math.abs(collapsedToggle.x - openToggle.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(centerY(collapsedToggle) - 28)).toBeLessThanOrEqual(1);
     expect(Math.abs(centerY(emptyTitle) - 28)).toBeLessThanOrEqual(1);
     expect(Math.abs(centerY(emptyTitle) - centerY(collapsedToggle))).toBeLessThanOrEqual(1);
@@ -273,20 +280,60 @@ test("Windows onboarding enables DirectML again after switching to CPU", async (
 });
 
 test("Windows prefers DirectML and reports a CPU fallback only after inference", async () => {
+  const probedPaths: string[] = [];
+  const cutoutPaths: string[] = [];
+  const stubs = stubbedModules("cpu");
+  const baseProbe = stubs["jevet-native"]["JeveCore.probeImage"];
+  const baseRemoveBg = stubs["jevet-native"]["JeveCore.removeBgFile"];
   const app = await open("./App.tsx", {
     width: 1160,
     height: 760,
     platform: "windows",
-    modules: stubbedModules("cpu"),
+    modules: {
+      ...stubs,
+      "jevet-native": {
+        ...stubs["jevet-native"],
+        "JeveCore.probeImage": async (inPath: string) => {
+          probedPaths.push(inPath);
+          return baseProbe();
+        },
+        "JeveCore.removeBgFile": async (modelPath: string, inPath: string) => {
+          cutoutPaths.push(inPath);
+          return baseRemoveBg();
+        },
+      },
+    },
   });
   await app.waitFor("欢迎使用 Foldjay");
   await app.press("跳过");
   expect(JSON.parse(app.storage()["jevet.settings.v2"]).ep).toBe("directml");
-  await app.dropFiles("拖入图片即可开始", ["file:///C:/Pictures/preview.png"]);
+  await app.dropFiles("拖入图片即可开始", ["file:///C:/Pictures/My%20Photo.png"]);
   await app.waitFor("已抠图");
+  expect(probedPaths).toEqual(["C:\\Pictures\\My Photo.png"]);
+  expect(cutoutPaths).toEqual(["C:\\Pictures\\My Photo.png"]);
   await app.press("设置");
   await app.press("引擎与 DirectML");
   await app.waitFor("已回退至 CPU");
+});
+
+test("uriToLocalPath converts Windows and POSIX file URIs accurately", () => {
+  expect(uriToLocalPath("file:///C:/Pictures/My%20Photo.png")).toBe("C:\\Pictures\\My Photo.png");
+  expect(uriToLocalPath("file:///C%3A/Users/Alice/100%25%20done.png")).toBe(
+    "C:\\Users\\Alice\\100% done.png",
+  );
+  expect(uriToLocalPath("file:///D:/%E5%9B%BE%E7%89%87/%E6%B5%8B%E8%AF%95.webp")).toBe(
+    "D:\\图片\\测试.webp",
+  );
+  expect(uriToLocalPath("file://localhost/C:/Pictures/preview.png")).toBe(
+    "C:\\Pictures\\preview.png",
+  );
+  expect(uriToLocalPath("file://C:/Pictures/preview.png")).toBe("C:\\Pictures\\preview.png");
+  expect(uriToLocalPath("file://server/share/My%20Dir/a.png")).toBe(
+    "\\\\server\\share\\My Dir\\a.png",
+  );
+  expect(uriToLocalPath("file:////server/share/a.png")).toBe("\\\\server\\share\\a.png");
+  expect(uriToLocalPath("file:///Users/lin/My%20Photo.png")).toBe("/Users/lin/My Photo.png");
+  expect(uriToLocalPath("C:\\Pictures\\plain.png")).toBe("C:\\Pictures\\plain.png");
 });
 
 for (const [saved, expected] of [
