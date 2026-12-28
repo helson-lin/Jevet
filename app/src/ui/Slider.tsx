@@ -2,39 +2,71 @@ import { Text, View } from "nsh";
 import { Slider as BaseSlider } from "nsh/base";
 
 export function Slider(props: {
-  label: string;
+  label?: string;
+  accessibilityLabel?: string;
   value: number;
   min: number;
   max: number;
   step?: number;
   valueLabel?: string;
+  inline?: boolean;
   disabled?: boolean;
   onChange: (value: number) => void;
   class?: string;
 }) {
+  const a11yLabel = () => props.accessibilityLabel ?? props.label ?? "Slider";
+
+  const track = (
+    <BaseSlider
+      value={props.value}
+      min={props.min}
+      max={props.max}
+      step={props.step ?? 1}
+      disabled={props.disabled}
+      accessibilityLabel={a11yLabel()}
+      onChange={({ value }) => {
+        if (typeof value === "number") props.onChange(value);
+      }}
+      class="flex-1"
+      trackClass="h-6 justify-center"
+      indicatorClass="h-1 rounded-full bg-input"
+      rangeClass="h-1 rounded-full bg-primary"
+      thumbClass="size-4 rounded-full border border-border bg-white shadow-sm hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+    />
+  );
+
+  const badge = (
+    <View class="min-w-11 h-6.5 items-center justify-center rounded-md border border-border bg-surface-inset px-2">
+      <Text
+        class="text-xs font-mono font-semibold text-foreground"
+        style={{ fontVariant: ["tabular-nums"] }}
+      >
+        {props.valueLabel ?? String(props.value)}
+      </Text>
+    </View>
+  );
+
+  if (props.inline) {
+    return (
+      <View class={`flex-row items-center gap-2.5 ${props.class ?? ""}`}>
+        <If when={props.label}>
+          {(lbl) => <Text class="text-xs font-medium text-foreground whitespace-nowrap">{lbl()}</Text>}
+        </If>
+        {track}
+        {badge}
+      </View>
+    );
+  }
+
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <View class="flex-row items-center justify-between">
-        <Text class="text-xs font-medium text-foreground">{props.label}</Text>
-        <Text class="text-xs font-mono text-muted-foreground">
-          {props.valueLabel ?? String(props.value)}
-        </Text>
+        <If when={props.label}>
+          {(lbl) => <Text class="text-xs font-medium text-foreground">{lbl()}</Text>}
+        </If>
+        {badge}
       </View>
-      <BaseSlider
-        value={props.value}
-        min={props.min}
-        max={props.max}
-        step={props.step ?? 1}
-        disabled={props.disabled}
-        accessibilityLabel={props.label}
-        onChange={({ value }) => {
-          if (typeof value === "number") props.onChange(value);
-        }}
-        trackClass="h-5 justify-center"
-        indicatorClass="h-1.5 rounded-full bg-muted"
-        rangeClass="rounded-full bg-primary"
-        thumbClass="size-4 rounded-full border border-primary bg-card shadow-xs hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-      />
+      {track}
     </View>
   );
 }

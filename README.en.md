@@ -1,17 +1,17 @@
 <div align="center">
 
-# 🎨 Jevet
+<img src="public/logo.svg" width="96" height="96" alt="" />
 
-**A completely free and open-source desktop image processing tool**
+# Foldjay
+
+Remove backgrounds, compress, convert and resize images locally, one at a time or in batches. Free and open source.
 
 [![GitHub license](https://img.shields.io/github/license/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/network)
 [![GitHub issues](https://img.shields.io/github/issues/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/issues)
 
-Built with Electron + Vue + Vite. Supports image transcoding/compression and offline AI background removal (ONNX).
-
-Comes with multiple AI model management and inference optimization options, ready to use out of the box.
+See [app](app/README.md) for the native desktop client. The instructions below cover the Electron app.
 
 [English](README.en.md) | [中文](README.md)
 
@@ -21,7 +21,7 @@ Comes with multiple AI model management and inference optimization options, read
 
 ## ⚠️ Important Notice
 
-**Jevet is completely free and open-source. Everyone can use it forever for free.**
+**Foldjay is completely free and open-source. Everyone can use it forever for free.**
 
 - 🚫 Do not pay anyone for this software. If someone charges you, please [report it](https://github.com/helson-lin/Jevet/issues)
 - 💝 If you find it helpful, please [Star ⭐ the project](https://github.com/helson-lin/Jevet)
@@ -86,8 +86,8 @@ Comes with multiple AI model management and inference optimization options, read
 ### Run from Source
 ```bash
 # Clone
-git clone https://github.com/helson-lin/Jevet.git
-cd Jevet
+git clone https://github.com/helson-lin/Jevet.git Foldjay
+cd Foldjay
 
 # Install dependencies
 npm install
@@ -106,7 +106,7 @@ npm run app:dist
 ## 📁 Project Structure
 
 ```text
-Jevet/
+Foldjay/
 ├── electron/                 # Electron main process
 │   ├── main/
 │   │   ├── ipc/              # IPC handlers
@@ -240,7 +240,7 @@ Future possibilities:
 <details>
 <summary><strong>Q: Is the app safe? Any data collection?</strong></summary>
 
-**A:** Jevet is fully open-source:
+**A:** Foldjay is fully open-source:
 - ✅ All processing is local; no images are uploaded
 - ✅ No personal data or usage data is collected
 - ✅ Source code is public for audit
@@ -283,8 +283,8 @@ We welcome all kinds of contributions: code, docs, tests, suggestions, and feedb
 
 ```bash
 # Clone
-git clone https://github.com/helson-lin/Jevet.git
-cd Jevet
+git clone https://github.com/helson-lin/Jevet.git Foldjay
+cd Foldjay
 
 # Install
 npm install
@@ -308,7 +308,7 @@ npm run sharp:mac
 
 ## 💝 Support
 
-If Jevet helps you, please consider supporting the project:
+If Foldjay helps you, please consider supporting the project:
 
 - ⭐ Star this repository
 - 🍴 Fork and contribute
@@ -339,7 +339,7 @@ Special thanks to researchers and developers who contributed to training and opt
 
 ## 🌟 If you find this useful, please give it a Star ⭐
 
-**[⬆ Back to top](#-jevet)**
+**[⬆ Back to top](#foldjay)**
 
 </div>
 

@@ -1,7 +1,7 @@
 /// Unit tests for ONNX model catalog, normalization resolution, and directory scanning.
 namespace jevet_core
 
-test "builtin_models contains all 6 Jevet models with expected metadata" {
+test "builtin_models contains all 6 Foldjay models with expected metadata" {
     let models = builtin_models()
     assert models.len() == 6u64
 

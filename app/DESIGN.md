@@ -1,4 +1,4 @@
-# Jevet NSH Design System & Architecture
+# Foldjay NSH Design System & Architecture
 
 ## Target Platforms
 

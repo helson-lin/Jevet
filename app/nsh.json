@@ -1,6 +1,11 @@
 {
-  "name": "Jevet",
+  "name": "Foldjay",
   "id": "com.helsonlin.jevet",
+  "icon": {
+    "macos": "assets/icon-macos.png",
+    "windows": "assets/icons/logo.svg",
+    "linux": "assets/icons/logo.svg"
+  },
   "version": "0.2.0",
   "build": 1,
   "theme": "theme.json",

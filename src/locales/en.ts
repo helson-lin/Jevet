@@ -1,6 +1,6 @@
 export default {
   app: {
-    title: 'Jevet',
+    title: 'Foldjay',
     settings: 'Settings',
     github: 'View on GitHub',
     iconGenerator: 'Icon Generator',
@@ -8,8 +8,8 @@ export default {
   },
   // Open source notice
   opensource: {
-    title: '🎉 Free Open Source Software',
-    description: 'Jevet is completely free and open source software, free to use forever',
+    title: 'Foldjay',
+    description: 'Foldjay is free and open source. You can use it for free, forever.',
     warning: '⚠️ Never pay for this software! If anyone charges you, please report immediately',
     github: 'View Source Code',
     report: 'Report Issue',
@@ -205,4 +205,4 @@ export default {
     zoomIn: 'Zoom In',
     zoomOut: 'Zoom Out'
   }
-} 
+}

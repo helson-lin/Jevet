@@ -1,10 +1,11 @@
 import { BrowserWindow, ipcMain, nativeTheme, shell } from 'electron';
-import { VITE_DEV_SERVER_URL } from '../config';
+import { VITE_DEV_SERVER_URL, WINDOW_ICON } from '../config';
 
 // window窗口处理
 export function setupWindowHandlers(preload: string, indexHtml: string) {
   ipcMain.handle("open-win", (_, arg) => {
     const childWindow = new BrowserWindow({
+      icon: WINDOW_ICON,
       webPreferences: {
         preload,
         nodeIntegration: true,
@@ -42,4 +43,4 @@ export function setupWindowHandlers(preload: string, indexHtml: string) {
     nativeTheme.themeSource = theme === 'dark' ? 'dark' : 'light';
     return true;
   });
-} 
+}

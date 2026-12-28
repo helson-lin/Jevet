@@ -1,17 +1,17 @@
 <div align="center">
 
-# 🎨 Jevet
+<img src="public/logo.svg" width="96" height="96" alt="" />
 
-**一款完全免费的开源桌面图片处理工具**
+# Foldjay 叠羽
+
+在本机为图片抠图、压缩、转换格式和调整尺寸。免费开源，支持批量处理。
 
 [![GitHub license](https://img.shields.io/github/license/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/network)
 [![GitHub issues](https://img.shields.io/github/issues/helson-lin/Jevet)](https://github.com/helson-lin/Jevet/issues)
 
-基于 Electron + Vue + Vite 构建，支持图片转码/压缩与离线智能抠图（ONNX）
-
-内置多种AI模型管理与推理优化选项，开箱即用
+原生桌面版见 [app](app/README.md)。下文介绍 Electron 版的安装和使用。
 
 [English](README.en.md) | [中文](README.md)
 
@@ -21,7 +21,7 @@
 
 ## ⚠️ 重要声明
 
-**Jevet 是完全免费的开源软件，任何人都可以永久免费使用！**
+**Foldjay 是完全免费的开源软件，任何人都可以永久免费使用！**
 
 - 🚫 **切勿为此软件付费**！如有人向您收费，请立即[举报](https://github.com/helson-lin/Jevet/issues)
 - 💝 如果这个软件对您有帮助，欢迎 [Star ⭐](https://github.com/helson-lin/Jevet) 支持项目
@@ -86,8 +86,8 @@
 ### 从源码运行
 ```bash
 # 克隆项目
-git clone https://github.com/helson-lin/Jevet.git
-cd Jevet
+git clone https://github.com/helson-lin/Jevet.git Foldjay
+cd Foldjay
 
 # 安装依赖
 npm install
@@ -106,7 +106,7 @@ npm run app:dist
 ## 📁 项目结构
 
 ```text
-Jevet/
+Foldjay/
 ├── electron/                 # Electron 主进程
 │   ├── main/
 │   │   ├── ipc/             # IPC 通信处理
@@ -240,7 +240,7 @@ Jevet/
 <details>
 <summary><strong>Q: 软件是否安全？会收集用户数据吗？</strong></summary>
 
-**A:** Jevet 是完全开源的软件：
+**A:** Foldjay 是完全开源的软件：
 - ✅ 所有图片处理均在本地完成，不上传到服务器
 - ✅ 不收集任何用户个人信息或使用数据
 - ✅ 源代码完全公开，可以自行审查
@@ -283,8 +283,8 @@ Jevet/
 
 ```bash
 # 克隆项目
-git clone https://github.com/helson-lin/Jevet.git
-cd Jevet
+git clone https://github.com/helson-lin/Jevet.git Foldjay
+cd Foldjay
 
 # 安装依赖
 npm install
@@ -308,12 +308,12 @@ npm run sharp:mac
 
 ## 💝 支持项目
 
-如果 Jevet 对您有帮助，请考虑支持项目发展：
+如果 Foldjay 对您有帮助，请考虑支持项目发展：
 
 - ⭐ **Star** 这个仓库
 - 🍴 **Fork** 并贡献代码
 - 🐛 报告 **Bug** 或提出改进建议
-- 📢 向朋友推荐 **Jevet**
+- 📢 向朋友推荐 **Foldjay**
 - 💬 参与 [Discussions](https://github.com/helson-lin/Jevet/discussions)
 
 ## 📄 许可证
@@ -339,7 +339,7 @@ npm run sharp:mac
 
 ## 🌟 如果您觉得有帮助，请给个 Star ⭐
 
-**[⬆ 回到顶部](#-jevet)**
+**[⬆ 回到顶部](#foldjay-叠羽)**
 
 </div>
 

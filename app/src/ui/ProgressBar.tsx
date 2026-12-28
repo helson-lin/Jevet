@@ -13,7 +13,10 @@ export function ProgressBar(props: {
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <View class="flex-row items-center justify-between">
         <Text class="text-xs font-medium text-foreground">{props.label}</Text>
-        <Text class="text-xs font-mono text-muted-foreground">
+        <Text
+          class="text-xs font-mono text-muted-foreground"
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
           {props.caption ?? `${clamped()}%`}
         </Text>
       </View>

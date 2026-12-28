@@ -73,7 +73,7 @@ function checkCriticalFiles(unpackedDir) {
   const checks = [
     {
       name: 'Main executable',
-      path: path.join(unpackedDir, 'Jevet.exe'),
+      path: path.join(unpackedDir, 'Foldjay.exe'),
       required: true
     },
     {

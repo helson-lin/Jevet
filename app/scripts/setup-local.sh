@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-command local setup for Jevet (Blood cdylib + ONNX Runtime 1.21.0 + silueta.onnx).
+# One-command local setup for Foldjay (Blood cdylib + ONNX Runtime 1.21.0 + silueta.onnx).
 # Works on macOS (arm64 / x86_64) and Linux (x86_64 / aarch64).
 #
 # Usage:
@@ -57,7 +57,7 @@ check_tool() {
 echo "==> Checking prerequisites (blood, nsh, cargo)..."
 MISSING=0
 check_tool blood "https://github.com/anomalyco/blood (v0.0.25+)" || MISSING=1
-check_tool nsh "curl -fsSL https://nsh.longbridge.com/install.sh | sh" || MISSING=1
+check_tool nsh "curl -fsSL https://nsh.dev/install.sh | sh" || MISSING=1
 check_tool cargo "https://rustup.rs" || MISSING=1
 if [ "$MISSING" -ne 0 ]; then
   exit 1
@@ -143,7 +143,7 @@ echo "  Models dir : $MODEL_DIR"
 echo ""
 
 if [ "$RUN_AFTER" -eq 1 ]; then
-  echo "==> Launching Jevet NSH app..."
+  echo "==> Launching Foldjay NSH app..."
   cd "$APP_DIR"
   exec nsh run
 else

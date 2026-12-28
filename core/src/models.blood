@@ -1,4 +1,4 @@
-/// Built-in ONNX model registry and local model directory scanner (compatible with Jevet).
+/// Built-in ONNX model registry and local model directory scanner (compatible with Foldjay).
 namespace jevet_core
 
 @derive(std.Json, std.Eq, std.Show)
@@ -35,7 +35,7 @@ pub struct ModelScanReport {
     pub models: Vec<ModelStatus>,
 }
 
-/// Returns the built-in catalog of supported Jevet background-removal ONNX models.
+/// Returns the built-in catalog of supported Foldjay background-removal ONNX models.
 pub fn builtin_models() -> Vec<ModelSpec> {
     [
         ModelSpec {

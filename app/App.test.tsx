@@ -2,10 +2,10 @@ import { expect, open, test } from "nsh/test";
 
 const MOCK_CORE_STATUS = {
   coreLoaded: true,
-  corePath: "/mock/libjevet_core.so",
+  corePath: "/mock/libjevet_core.dylib",
   coreVersion: "0.1.0",
   ortInitialized: true,
-  ortPath: "/mock/libonnxruntime.so",
+  ortPath: "/mock/libonnxruntime.dylib",
   cachedSessions: 1,
 };
 
@@ -44,10 +44,15 @@ const MOCK_MODELS = {
 function stubbedModules() {
   return {
     "jevet-native": {
-      "JeveCore.coreLibraryName": "libjevet_core.so",
-      "JeveCore.ortLibraryName": "libonnxruntime.so",
+      "JeveCore.coreLibraryName": "libjevet_core.dylib",
+      "JeveCore.ortLibraryName": "libonnxruntime.dylib",
       "JeveCore.defaultModelDir": "/mock/models",
       "JeveCore.defaultOutputDir": "/mock/output",
+      "JeveCore.tempPreviewDir": "/mock/preview",
+      "JeveCore.downloadProgress": 0,
+      "JeveCore.cancelDownload": false,
+      "JeveCore.downloadModel": async () => 176_000_000,
+      "JeveCore.deleteModel": async () => undefined,
       "JeveCore.status": MOCK_CORE_STATUS,
       "JeveCore.loadCore": async () => MOCK_CORE_STATUS,
       "JeveCore.initOrt": async () => MOCK_CORE_STATUS,
@@ -80,21 +85,21 @@ function stubbedModules() {
         modelH: 320,
         outBytes: 991_914,
         outputFormat: "png",
-        activeEp: "cpu",
+        activeEp: "coreml",
         normMode: "imagenet",
         fgRatio: 0.244,
         decodeMs: 10.1,
         preprocessMs: 4.9,
-        inferMs: 850.0,
+        inferMs: 120.0,
         postprocessMs: 9.3,
         encodeMs: 50.6,
-        totalMs: 925.0,
+        totalMs: 194.9,
       }),
     },
   };
 }
 
-test("navigates across all 5 workspaces and drives Select, Switch, and Tabs controls", async () => {
+test("switches tools, opens Settings 3 tabs (General / AI Models / Engine & CoreML), and changes language", async () => {
   const app = await open("./App.tsx", {
     width: 1160,
     height: 760,
@@ -102,42 +107,60 @@ test("navigates across all 5 workspaces and drives Select, Switch, and Tabs cont
     modules: stubbedModules(),
   });
 
-  // 1. Default workspace is Compress; Blood Core v0.1.0 badge appears after bootstrap
-  await app.waitFor("Image Compress & Convert");
-  await app.waitFor("v0.1.0");
+  // 0. First-run Onboarding appears automatically; step through all 3 steps and finish
+  await app.waitFor("欢迎使用 Foldjay");
+  await app.press("下一步");
+  await app.waitFor("本地引擎与 AI 模型");
+  await app.press("下一步");
+  await app.waitFor("3 秒快速上手");
+  await app.press("开始使用 Foldjay");
 
-  // Exercise Output Format Select control -> reveals JPEG Quality & Alpha Background fields
-  await app.press("label:Output Format");
-  await app.press("JPEG (Lossy)");
-  await app.waitFor("JPEG Quality");
-  await app.waitFor("Alpha Background (Hex)");
+  // 1. Default workspace is Cutout in Chinese
+  await app.waitFor("Foldjay");
+  await app.waitFor("叠羽");
+  await app.waitFor("智能抠图");
+  await app.waitFor("拖入图片即可开始");
 
-  // 2. Switch to AI Background Removal workspace & exercise Switch + Select
-  await app.press("Remove BG");
-  await app.waitFor("AI Background Removal");
-  await app.waitFor("ORT Ready");
+  // 2. Switch across all 4 tools in the sidebar
+  await app.press("图片压缩");
+  await app.waitFor("图片压缩");
+  await app.press("格式转换");
+  await app.waitFor("格式转换");
+  await app.press("调整尺寸");
+  await app.waitFor("调整尺寸");
+  await app.press("智能抠图");
 
-  await app.press("label:Hard Alpha Threshold");
-  await app.waitFor("Alpha Cutoff");
+  // 3. Open Settings -> inspect AI Models tab & Engine/CoreML tab
+  await app.press("设置");
+  await app.waitFor("默认输出目录");
 
-  // 3. Switch to Models workspace & verify scanned model statuses
-  await app.press("Models");
-  await app.waitFor("ONNX Models & Session Cache");
-  await app.waitFor("silueta.onnx");
-  await app.waitFor("Verified");
-  await app.waitFor("Not Downloaded");
+  await app.press("AI 模型");
+  await app.waitFor("模型下载配置");
+  await app.waitFor("Silueta");
+  await app.waitFor("RMBG 1.4");
 
-  // 4. Switch to Settings workspace & exercise Appearance segmented tabs
+  await app.press("引擎与 CoreML");
+  await app.waitFor("硬件加速（CoreML / GPU）");
+  await app.waitFor("CoreML 计算单元");
+  await app.waitFor("CPU 线程数");
+
+  // 4. Switch language to English and verify reactive UI update
+  await app.press("通用");
+  await app.press("简体中文");
+  await app.press("English");
+  await app.waitFor("Default output folder");
+  await app.press("Done");
+  await app.waitFor("Remove Background");
+  await app.waitFor("Drop images here to start");
+
+  // 5. Open Activity Log from Settings and return cleanly
   await app.press("Settings");
-  await app.waitFor("Settings & Runtime");
-  await app.press("Dark");
-
-  // 5. Switch to Logs workspace & verify runtime logs recorded bootstrap events
-  await app.press("Logs");
-  await app.waitFor("Runtime Logs");
+  await app.press("Activity log");
   await app.waitFor("BloodCore");
-  await app.press("Clear Logs");
-  await app.waitFor("No log entries match this filter.");
+  await app.press("Back to Settings");
+  await app.waitFor("Default output folder");
+  await app.press("Done");
+  expect(true).toBe(true);
 });
 
 test("real jevet-native crate bootstraps live Blood cdylib without stubs", async () => {
@@ -146,6 +169,11 @@ test("real jevet-native crate bootstraps live Blood cdylib without stubs", async
     height: 760,
     platform: "macos",
   });
-  await app.waitFor("Image Compress & Convert");
-  await app.waitFor("v0.1.0");
+  await app.waitFor("欢迎使用 Foldjay");
+  await app.press("跳过");
+  await app.waitFor("智能抠图");
+  await app.press("设置");
+  await app.press("引擎与 CoreML");
+  await app.waitFor("Blood Core v0.1.0");
+  await app.waitFor("已就绪");
 });

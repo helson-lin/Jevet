@@ -124,7 +124,7 @@ export function setupLoggerHandlers() {
     try {
       const result = await dialog.showSaveDialog({
         title: '导出日志',
-        defaultPath: `jevet-logs-${new Date().toISOString().split('T')[0]}.log`,
+        defaultPath: `foldjay-logs-${new Date().toISOString().split('T')[0]}.log`,
         filters: [
           { name: '日志文件', extensions: ['log'] },
           { name: '所有文件', extensions: ['*'] }

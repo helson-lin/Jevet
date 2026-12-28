@@ -32,6 +32,7 @@ static const char* lib_err(void) { return "LoadLibrary failed"; }
 #else
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sys/stat.h>
 typedef void* jort_lib_t;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local char g_tls_err[1024] = {0};
@@ -172,9 +173,47 @@ int32_t jort_is_initialized(void) {
 
 static int32_t try_enable_hw_ep(OrtSessionOptions* opts) {
 #if defined(__APPLE__)
+    /*
+     * Use CoreML with CPUAndGPU + MLProgram + disk cache.
+     * Passing flags=0 routes large 1024x1024 segmentation graphs (RMBG 1.4 / ISNet / BRIA)
+     * through ANECompilerService (Apple Neural Engine), which can stall for many minutes
+     * without returning. CPUAndGPU compiles in <1s and runs at full Metal GPU speed.
+     */
+    if (g_ort && g_ort->SessionOptionsAppendExecutionProvider) {
+        char cache_dir[1024] = {0};
+        const char* home = getenv("HOME");
+        if (home && home[0] != '\0') {
+            char parent_cache[1024] = {0};
+            snprintf(parent_cache, sizeof(parent_cache), "%s/.cache", home);
+            mkdir(parent_cache, 0755);
+            snprintf(cache_dir, sizeof(cache_dir), "%s/.cache/jevet-coreml-cache", home);
+            mkdir(cache_dir, 0755);
+        }
+
+        const char* keys[4] = {
+            "MLComputeUnits",
+            "ModelFormat",
+            "SpecializationStrategy",
+            "ModelCacheDirectory"
+        };
+        const char* vals[4] = {
+            "CPUAndGPU",
+            "MLProgram",
+            "FastPrediction",
+            cache_dir
+        };
+        size_t num_keys = (cache_dir[0] != '\0') ? 4 : 3;
+        OrtStatus* st = g_ort->SessionOptionsAppendExecutionProvider(
+            opts, "CoreML", keys, vals, num_keys
+        );
+        if (st == NULL) return JORT_EP_COREML;
+        g_ort->ReleaseStatus(st);
+    }
+
     AppendCoreMlFn fn = (AppendCoreMlFn)lib_sym(g_dl, "OrtSessionOptionsAppendExecutionProvider_CoreML");
     if (fn) {
-        OrtStatus* st = fn(opts, 0);
+        /* COREML_FLAG_CREATE_MLPROGRAM (0x010) | COREML_FLAG_USE_CPU_AND_GPU (0x020) */
+        OrtStatus* st = fn(opts, 0x030u);
         if (st == NULL) return JORT_EP_COREML;
         g_ort->ReleaseStatus(st);
     }

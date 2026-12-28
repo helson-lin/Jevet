@@ -1,32 +1,74 @@
 import type { ImageAsset } from "nsh";
 import { Image, token } from "nsh";
 
+import arrowLeftIcon from "../../assets/icons/arrow-left.svg";
 import checkIcon from "../../assets/icons/check.svg";
 import chevronDownIcon from "../../assets/icons/chevron-down.svg";
+import compressIcon from "../../assets/icons/compress.svg";
+import convertIcon from "../../assets/icons/convert.svg";
 import cpuIcon from "../../assets/icons/cpu.svg";
+import dragIcon from "../../assets/icons/drag.svg";
+import exportIcon from "../../assets/icons/export.svg";
+import focusIcon from "../../assets/icons/focus.svg";
 import folderIcon from "../../assets/icons/folder.svg";
+import globeIcon from "../../assets/icons/globe.svg";
 import imageIcon from "../../assets/icons/image.svg";
+import keyboardIcon from "../../assets/icons/keyboard.svg";
+import loaderIcon from "../../assets/icons/loader.svg";
+import logoIcon from "../../assets/icons/logo.svg";
+import minusIcon from "../../assets/icons/minus.svg";
+import moonIcon from "../../assets/icons/moon.svg";
+import moreIcon from "../../assets/icons/more.svg";
+import panelLeftIcon from "../../assets/icons/panel-left.svg";
+import plusIcon from "../../assets/icons/plus.svg";
 import refreshIcon from "../../assets/icons/refresh.svg";
+import resizeIcon from "../../assets/icons/resize.svg";
 import scissorsIcon from "../../assets/icons/scissors.svg";
 import settingsIcon from "../../assets/icons/settings.svg";
+import shieldIcon from "../../assets/icons/shield.svg";
+import slidersIcon from "../../assets/icons/sliders.svg";
 import sparklesIcon from "../../assets/icons/sparkles.svg";
+import sunIcon from "../../assets/icons/sun.svg";
 import terminalIcon from "../../assets/icons/terminal.svg";
 import trashIcon from "../../assets/icons/trash.svg";
 import uploadIcon from "../../assets/icons/upload.svg";
+import wandIcon from "../../assets/icons/wand.svg";
+import xIcon from "../../assets/icons/x.svg";
 
 const ICONS = {
+  "arrow-left": arrowLeftIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
+  compress: compressIcon,
+  convert: convertIcon,
   cpu: cpuIcon,
+  drag: dragIcon,
+  export: exportIcon,
+  focus: focusIcon,
   folder: folderIcon,
+  globe: globeIcon,
   image: imageIcon,
+  keyboard: keyboardIcon,
+  loader: loaderIcon,
+  logo: logoIcon,
+  minus: minusIcon,
+  moon: moonIcon,
+  more: moreIcon,
+  "panel-left": panelLeftIcon,
+  plus: plusIcon,
   refresh: refreshIcon,
+  resize: resizeIcon,
   scissors: scissorsIcon,
   settings: settingsIcon,
+  shield: shieldIcon,
+  sliders: slidersIcon,
   sparkles: sparklesIcon,
+  sun: sunIcon,
   terminal: terminalIcon,
   trash: trashIcon,
   upload: uploadIcon,
+  wand: wandIcon,
+  x: xIcon,
 } satisfies Record<string, ImageAsset>;
 
 export type IconName = keyof typeof ICONS;
@@ -39,10 +81,19 @@ export type IconTone =
   | "accent-foreground"
   | "success"
   | "warning"
-  | "destructive";
+  | "destructive"
+  | "white"
+  | "dark-ink"
+  | "raw";
 
-function toneToToken(tone: IconTone): string {
+function toneToToken(tone: IconTone): string | undefined {
   switch (tone) {
+    case "raw":
+      return undefined;
+    case "white":
+      return "#ffffff";
+    case "dark-ink":
+      return "#202124";
     case "muted":
       return token("muted-foreground");
     case "primary":
@@ -68,15 +119,23 @@ export function Icon(props: {
   tone?: IconTone;
 }) {
   const size = () => props.size ?? 16;
+  const tint = () => toneToToken(props.tone ?? "foreground");
   return (
     <Image
       src={ICONS[props.name]}
       accessible={false}
-      style={{
-        width: size(),
-        height: size(),
-        tintColor: toneToToken(props.tone ?? "foreground"),
-      }}
+      style={
+        tint()
+          ? {
+              width: size(),
+              height: size(),
+              tintColor: tint(),
+            }
+          : {
+              width: size(),
+              height: size(),
+            }
+      }
     />
   );
 }

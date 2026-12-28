@@ -6,12 +6,171 @@
 mod ffi;
 mod types;
 
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
+
 use nsh_core::prelude::*;
 
 pub use types::{
     CompressOptions, CompressResult, CoreStatus, ImageInfo, ModelScanReport, ModelStatus,
     RemoveBgOptions, RemoveBgResult,
 };
+
+static ACTIVE_DOWNLOADS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+
+fn active_downloads() -> &'static Mutex<HashMap<String, u32>> {
+    ACTIVE_DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .status();
+    }
+}
+
+fn preview_cache_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let dir = match (nsh_core::data_dir(), &home) {
+        (Some(dd), Some(h)) if dd.starts_with(h) => dd.join("preview"),
+        (_, Some(h)) => h.join(".cache").join("jevet-preview"),
+        (Some(dd), None) => dd.join("preview"),
+        (None, None) => std::env::temp_dir().join("jevet-preview"),
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Detects container formats not natively decoded by Blood `pkg/image` (HEIC/HEIF/AVIF/TIFF)
+/// using both extension and ISO BMFF magic bytes.
+fn detect_native_transcode_format(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("heic") | Some("heif") | Some("hif") => return Some("heic"),
+        Some("avif") => return Some("avif"),
+        Some("tif") | Some("tiff") => return Some("tiff"),
+        _ => {}
+    }
+
+    // Sniff magic bytes in case a HEIC/AVIF file has a non-standard extension.
+    if let Ok(mut f) = std::fs::File::open(path) {
+        let mut buf = [0u8; 16];
+        if let Ok(n) = f.read(&mut buf) {
+            if n >= 12 && &buf[4..8] == b"ftyp" {
+                let brand = &buf[8..12];
+                if matches!(
+                    brand,
+                    b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"heim" | b"heis"
+                ) {
+                    return Some("heic");
+                }
+                if matches!(brand, b"avif" | b"avis") {
+                    return Some("avif");
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Transparently decodes HEIC/HEIF/AVIF/TIFF inputs into a cached lossless PNG inside
+/// `preview_cache_dir()` so Blood `pkg/image` (probe, compress, convert, resize, cutout) can
+/// process them at full fidelity. Standard formats pass through untouched.
+fn resolve_decodable_input(in_path: &str) -> Result<(String, Option<&'static str>), String> {
+    let Some(orig_fmt) = detect_native_transcode_format(in_path) else {
+        return Ok((in_path.to_owned(), None));
+    };
+
+    let meta = std::fs::metadata(in_path)
+        .map_err(|e| format!("failed to read input file metadata: {e}"))?;
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut hasher = DefaultHasher::new();
+    in_path.hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    mtime_secs.hash(&mut hasher);
+    let key = hasher.finish();
+
+    let cache_dir = preview_cache_dir();
+    let cached_png = cache_dir.join(format!("decoded-{key:016x}.png"));
+    if cached_png.exists() {
+        return Ok((cached_png.display().to_string(), Some(orig_fmt)));
+    }
+
+    let tmp_png = cache_dir.join(format!("decoded-{key:016x}.{}.tmp.png", std::process::id()));
+    let _ = std::fs::remove_file(&tmp_png);
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("/usr/bin/sips")
+            .args([
+                "-s",
+                "format",
+                "png",
+                in_path,
+                "--out",
+                &tmp_png.display().to_string(),
+            ])
+            .output()
+            .map_err(|e| format!("failed to invoke macOS sips for {orig_fmt} decode: {e}"))?;
+        if !output.status.success() || !tmp_png.exists() {
+            let _ = std::fs::remove_file(&tmp_png);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "macOS ImageIO failed to decode {orig_fmt} image: {}",
+                stderr.trim()
+            ));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let output = Command::new("magick")
+            .args([in_path, &tmp_png.display().to_string()])
+            .output();
+        match output {
+            Ok(out) if out.status.success() && tmp_png.exists() => {}
+            _ => {
+                let _ = std::fs::remove_file(&tmp_png);
+                return Err(format!(
+                    "{orig_fmt} decoding requires macOS ImageIO or ImageMagick (magick)"
+                ));
+            }
+        }
+    }
+
+    if let Err(_) = std::fs::rename(&tmp_png, &cached_png) {
+        if !cached_png.exists() {
+            let _ = std::fs::remove_file(&tmp_png);
+            return Err(format!("failed to cache decoded {orig_fmt} image"));
+        }
+        let _ = std::fs::remove_file(&tmp_png);
+    }
+
+    Ok((cached_png.display().to_string(), Some(orig_fmt)))
+}
 
 /// Native module imported in TSX as `import { JeveCore } from "jevet-native"`.
 #[native_module("jevet-native")]
@@ -35,16 +194,147 @@ impl JeveCore {
         ffi::ort_library_filename().to_owned()
     }
 
-    /// Returns the default per-app directory where Jevet stores downloaded ONNX models.
+    /// Returns the default per-app directory where Foldjay stores downloaded ONNX models.
     pub fn default_model_dir() -> String {
         let base = nsh_core::data_dir().unwrap_or_else(|| std::env::temp_dir().join("jevet"));
         ffi::discover_default_model_dir(&base).display().to_string()
     }
 
-    /// Returns the default per-app directory where Jevet writes processed image outputs.
+    /// Returns the default directory where Foldjay writes processed image outputs (`~/Downloads`).
     pub fn default_output_dir() -> String {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from);
+        if let Some(h) = home {
+            return h.join("Downloads").display().to_string();
+        }
         let base = nsh_core::data_dir().unwrap_or_else(|| std::env::temp_dir().join("jevet"));
         base.join("output").display().to_string()
+    }
+
+    /// Returns a directory guaranteed to live inside `${homeDir}` (granted by `nsh.json`) for live preview images.
+    pub fn temp_preview_dir() -> String {
+        preview_cache_dir().display().to_string()
+    }
+
+    /// Returns bytes written so far to `<dest_path>.part` during an active download.
+    pub fn download_progress(dest_path: String) -> u64 {
+        let part = format!("{dest_path}.part");
+        std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// Cancels an active model download by terminating its curl process and removing `.part`.
+    pub fn cancel_download(dest_path: String) -> bool {
+        let pid = active_downloads()
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&dest_path));
+        if let Some(pid) = pid {
+            kill_pid(pid);
+            let _ = std::fs::remove_file(format!("{dest_path}.part"));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Streams a model file from `url` into `dest_path` using system `curl`, then optionally verifies MD5.
+    pub async fn download_model(
+        url: String,
+        dest_path: String,
+        expected_md5: Option<String>,
+    ) -> Result<u64, String> {
+        blocking(move || {
+            let dest = std::path::Path::new(&dest_path);
+            if let Some(parent) = dest.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("failed to create model dir: {e}"))?;
+                }
+            }
+            let part_path = format!("{dest_path}.part");
+            let _ = std::fs::remove_file(&part_path);
+
+            let mut child = Command::new("curl")
+                .args([
+                    "-fSL",
+                    "--connect-timeout",
+                    "20",
+                    "--retry",
+                    "2",
+                    "--retry-delay",
+                    "2",
+                    "-o",
+                    &part_path,
+                    &url,
+                ])
+                .spawn()
+                .map_err(|e| format!("failed to spawn curl: {e}"))?;
+
+            let pid = child.id();
+            if let Ok(mut map) = active_downloads().lock() {
+                map.insert(dest_path.clone(), pid);
+            }
+
+            let status = child.wait();
+            if let Ok(mut map) = active_downloads().lock() {
+                map.remove(&dest_path);
+            }
+
+            let status = status.map_err(|e| {
+                let _ = std::fs::remove_file(&part_path);
+                format!("download wait failed: {e}")
+            })?;
+
+            if !status.success() {
+                let _ = std::fs::remove_file(&part_path);
+                return Err(format!("HTTP download failed (curl {status})"));
+            }
+
+            let size = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if size < 1_000_000 {
+                let _ = std::fs::remove_file(&part_path);
+                return Err(format!("downloaded file too small ({size} bytes)"));
+            }
+
+            if let Some(md5) = expected_md5 {
+                let md5 = md5.trim();
+                if !md5.is_empty() {
+                    let verify_res = ffi::verify_md5(&part_path, md5);
+                    let _ = std::fs::remove_file(format!("{part_path}.md5"));
+                    let ok = verify_res?;
+                    if !ok {
+                        let _ = std::fs::remove_file(&part_path);
+                        return Err("MD5 checksum mismatch after download".to_owned());
+                    }
+                }
+            }
+
+            std::fs::rename(&part_path, &dest_path).map_err(|e| {
+                let _ = std::fs::remove_file(&part_path);
+                format!("failed to finalize model file: {e}")
+            })?;
+            Ok(size)
+        })
+        .await
+        .map_err(|e| format!("download task failed: {e}"))?
+    }
+
+    /// Removes a downloaded model file and its `.md5` sidecar from disk.
+    pub async fn delete_model(file_path: String) -> Result<(), String> {
+        blocking(move || {
+            if std::path::Path::new(&file_path).exists() {
+                std::fs::remove_file(&file_path)
+                    .map_err(|e| format!("failed to delete model: {e}"))?;
+            }
+            let sidecar = format!("{file_path}.md5");
+            if std::path::Path::new(&sidecar).exists() {
+                let _ = std::fs::remove_file(sidecar);
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("delete task failed: {e}"))?
     }
 
     /// Returns the current runtime load status of `libjevet_core` and ONNX Runtime.
@@ -90,31 +380,54 @@ impl JeveCore {
     }
 
     /// Inspects image header metadata (`format`, `width`, `height`, `hasAlpha`, `byteSize`).
+    /// Transparently decodes HEIC/HEIF/AVIF/TIFF inputs via native system codecs.
     pub async fn probe_image(in_path: String) -> Result<ImageInfo, String> {
-        blocking(move || ffi::probe_image_file(&in_path))
-            .await
-            .map_err(|e| format!("background task failed: {e}"))?
+        blocking(move || {
+            let orig_bytes = std::fs::metadata(&in_path).map(|m| m.len()).ok();
+            let (decodable, orig_fmt) = resolve_decodable_input(&in_path)?;
+            let mut info = ffi::probe_image_file(&decodable)?;
+            if let Some(fmt) = orig_fmt {
+                info.format = fmt.to_owned();
+                info.mime = format!("image/{fmt}");
+                if let Some(bytes) = orig_bytes {
+                    info.byte_size = bytes;
+                }
+            }
+            Ok(info)
+        })
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
     }
 
     /// Resizes, crops, and transcodes an image file using pure-Blood `pkg/image`.
+    /// Transparently decodes HEIC/HEIF/AVIF/TIFF inputs via native system codecs.
     pub async fn compress_file(
         in_path: String,
         out_path: String,
         options: Option<CompressOptions>,
     ) -> Result<CompressResult, String> {
         blocking(move || {
-            if let Some(parent) = std::path::Path::new(&out_path).parent() {
+            if let Some(parent) = Path::new(&out_path).parent() {
                 if !parent.as_os_str().is_empty() {
                     let _ = std::fs::create_dir_all(parent);
                 }
             }
-            ffi::compress_file(&in_path, &out_path, options)
+            let orig_bytes = std::fs::metadata(&in_path).map(|m| m.len()).ok();
+            let (decodable, orig_fmt) = resolve_decodable_input(&in_path)?;
+            let mut res = ffi::compress_file(&decodable, &out_path, options)?;
+            if orig_fmt.is_some() {
+                if let Some(bytes) = orig_bytes {
+                    res.orig_bytes = bytes;
+                }
+            }
+            Ok(res)
         })
         .await
         .map_err(|e| format!("background task failed: {e}"))?
     }
 
     /// Runs ONNX background removal on `in_path` and writes the cutout image to `out_path`.
+    /// Transparently decodes HEIC/HEIF/AVIF/TIFF inputs via native system codecs.
     pub async fn remove_bg_file(
         model_path: String,
         in_path: String,
@@ -122,18 +435,19 @@ impl JeveCore {
         options: Option<RemoveBgOptions>,
     ) -> Result<RemoveBgResult, String> {
         blocking(move || {
-            if let Some(parent) = std::path::Path::new(&out_path).parent() {
+            if let Some(parent) = Path::new(&out_path).parent() {
                 if !parent.as_os_str().is_empty() {
                     let _ = std::fs::create_dir_all(parent);
                 }
             }
-            ffi::remove_bg_file(&model_path, &in_path, &out_path, options)
+            let (decodable, _) = resolve_decodable_input(&in_path)?;
+            ffi::remove_bg_file(&model_path, &decodable, &out_path, options)
         })
         .await
         .map_err(|e| format!("background task failed: {e}"))?
     }
 
-    /// Scans `model_dir` for all 6 built-in Jevet ONNX models and verifies MD5 checksums.
+    /// Scans `model_dir` for all 6 built-in Foldjay ONNX models and verifies MD5 checksums.
     pub async fn scan_models(model_dir: String) -> Result<ModelScanReport, String> {
         blocking(move || {
             let _ = std::fs::create_dir_all(&model_dir);
@@ -259,5 +573,87 @@ mod tests {
             assert!(res.out_bytes > 0);
             let _ = std::fs::remove_file(out);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn live_heic_probe_convert_and_cutout_on_macos() {
+        let Ok(_core) = ffi::ensure_core_loaded(None) else {
+            return;
+        };
+        let app_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let src_png = app_root.join("assets").join("icon-macos.png");
+        if !src_png.is_file() {
+            return;
+        }
+        let heic_path = std::env::temp_dir().join("foldjay_test_input.heic");
+        let status = Command::new("/usr/bin/sips")
+            .args([
+                "-s",
+                "format",
+                "heic",
+                src_png.to_str().unwrap(),
+                "--out",
+                heic_path.to_str().unwrap(),
+            ])
+            .status()
+            .expect("spawn sips");
+        assert!(status.success() && heic_path.is_file());
+
+        // 1. Decode + probe HEIC
+        let (decodable, orig_fmt) =
+            resolve_decodable_input(heic_path.to_str().unwrap()).expect("decode heic");
+        assert_eq!(orig_fmt, Some("heic"));
+        let info = ffi::probe_image_file(&decodable).expect("probe decoded heic");
+        assert_eq!(info.width, 1024);
+        assert_eq!(info.height, 1024);
+
+        // 2. Convert HEIC -> JPEG via Blood
+        let jpg_out = std::env::temp_dir().join("foldjay_test_heic_out.jpg");
+        let conv = ffi::compress_file(
+            &decodable,
+            jpg_out.to_str().unwrap(),
+            Some(CompressOptions {
+                width: Some(512),
+                height: Some(512),
+                fit: Some("contain".to_owned()),
+                filter: None,
+                format: Some("jpeg".to_owned()),
+                quality: Some(85),
+                bg_hex: Some("#ffffff".to_owned()),
+            }),
+        )
+        .expect("convert heic -> jpeg");
+        assert_eq!(conv.format, "jpeg");
+        assert_eq!(conv.out_w, 512);
+        assert!(conv.out_bytes > 0);
+
+        // 3. Convert HEIC -> WebP via Blood (lossless RGBA pipeline used by cutout/convert)
+        let webp_out = std::env::temp_dir().join("foldjay_test_heic_out.webp");
+        let webp = ffi::compress_file(
+            &decodable,
+            webp_out.to_str().unwrap(),
+            Some(CompressOptions {
+                width: Some(512),
+                height: Some(512),
+                fit: Some("contain".to_owned()),
+                filter: None,
+                format: Some("webp".to_owned()),
+                quality: None,
+                bg_hex: None,
+            }),
+        )
+        .expect("convert heic -> webp");
+        assert_eq!(webp.format, "webp");
+        assert!(webp.out_bytes > 0);
+
+        let _ = std::fs::remove_file(heic_path);
+        let _ = std::fs::remove_file(jpg_out);
+        let _ = std::fs::remove_file(webp_out);
     }
 }

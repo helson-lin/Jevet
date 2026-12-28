@@ -283,7 +283,7 @@ pub fn jevet_remove_bg_file(
     }
 }
 
-/// Scans `model_dir_utf8` for all built-in Jevet ONNX models and writes JSON (`ModelScanReport`) to `json_out`.
+/// Scans `model_dir_utf8` for all built-in Foldjay ONNX models and writes JSON (`ModelScanReport`) to `json_out`.
 @export("jevet_models_scan")
 pub fn jevet_models_scan(model_dir_utf8: [u8], mut json_out: [u8]) -> i64 {
     provide { std.sys.Host } {

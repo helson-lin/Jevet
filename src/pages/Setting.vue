@@ -304,7 +304,7 @@ const handleGPUToggle = async (val: boolean) => {
           <div class="flex items-start justify-between">
             <div class="flex-1">
               <h3 class="text-base font-medium text-gray-900 dark:text-zinc-300 mb-2 flex items-center">
-                <span class="mr-2">🎉</span>
+                <img src="/logo.svg" alt="" class="mr-2 size-6" />
                 {{ t('opensource.title') }}
               </h3>
               <p class="text-sm text-gray-600 dark:text-zinc-400 mb-3">

@@ -631,7 +631,7 @@ pub fn remove_bg_file(
         .map_err(|e| format!("invalid RemoveBgResult JSON: {e}"))
 }
 
-/// Scans `model_dir` for all built-in Jevet ONNX models and verifies their MD5 hashes.
+/// Scans `model_dir` for all built-in Foldjay ONNX models and verifies their MD5 hashes.
 pub fn scan_models(model_dir: &str) -> Result<ModelScanReport, String> {
     let core = ensure_core_loaded(None)?;
     let guard = BloodThreadGuard::enter(&core);

@@ -1,4 +1,4 @@
-# Jevet NSH Client (`app/`)
+# Foldjay NSH Client (`app/`)
 
 Cross-platform **Native Shell (NSH)** desktop client written in **TSX + Tailwind** (`App.tsx`, `src/`) backed by a thin **Rust `nshm`** bridge (`ext/jevet-native`) that dynamically loads the **Blood `jevet_core` cdylib** (`../core`).
 
@@ -23,8 +23,8 @@ libonnxruntime.{dylib,so,dll}                ONNX Runtime C API (CPU / CoreML / 
 
 1. **Blood `v0.0.25+`** (`blood`): https://github.com/anomalyco/blood
 2. **NSH CLI** (`nsh`):
-   - macOS / Linux: `curl -fsSL https://nsh.longbridge.com/install.sh | sh`
-   - Windows: see https://nsh.longbridge.com
+   - macOS / Linux: `curl -fsSL https://nsh.dev/install.sh | sh`
+   - Windows: see https://nsh.dev
 3. **Rust / Cargo** (`cargo`): https://rustup.rs (used by NSH to compile `ext/jevet-native`; first run compiles the NSH host crates once and caches them in `app/target/`)
 
 ### One-Command Setup (macOS / Linux)

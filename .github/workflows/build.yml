@@ -1,63 +1,213 @@
-name: Build Electron App For Win/Mac
+name: Build Foldjay (macOS & Windows)
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feat/blood-nsh-architecture]
     tags:
-      - 'v*.*.*'
+      - "v*"
     paths-ignore:
       - "**.md"
-      - "**.spec.js"
-      - ".idea"
-      - ".vscode"
-      - ".dockerignore"
-      - "Dockerfile"
+      - "design/**"
       - ".gitignore"
-      - ".github/**"
-      - "!.github/workflows/build.yml"
+
+permissions:
+  contents: write
+
+env:
+  BLOOD_VERSION: "0.0.25"
+  ORT_VERSION: "1.21.0"
+  CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      matrix:
-        os: [macos-latest, windows-latest]
+  build-macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-latest
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v2-beta
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Dependencies
-        run: npm install
-      
-      - name: Setup Sharp for macOS
-        if: matrix.os == 'macos-latest'
-        run: npm run sharp:mac
+      - name: Install Blood ${{ env.BLOOD_VERSION }} and NSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh \
+            | sh -s -- --version "$BLOOD_VERSION"
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.blood/bin:$HOME/.nsh/bin:$HOME/.cargo/bin:$PATH"
+          blood --version
+          nsh --version
+          nsh component add macos-linker
 
-      - name: Build Release Files
-        run: npm run app:dist
-        env:
-          GITHUB_TOKEN: ${{ secrets.TOKEN }}
+      - name: Build Blood core cdylib & fetch ONNX Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./app/scripts/setup-local.sh --no-model
 
-      - name: release
-        uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Typecheck and package Foldjay.app
+        shell: bash
+        working-directory: app
+        run: |
+          set -euo pipefail
+          nsh check
+          nsh package --target macos --sign - --out dist
+
+      - name: Bundle native core & ONNX Runtime inside Foldjay.app and create DMG/ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="$(find app/dist -maxdepth 2 -name '*.app' -type d | head -n 1)"
+          if [ -z "$APP_BUNDLE" ]; then
+            echo "ERROR: No .app bundle found under app/dist" >&2
+            ls -la app/dist
+            exit 1
+          fi
+
+          FRAMEWORKS="$APP_BUNDLE/Contents/Frameworks"
+          mkdir -p "$FRAMEWORKS"
+          cp -f core/dist/libjevet_core.dylib "$FRAMEWORKS/"
+          cp -a app/.local-runtime/onnxruntime/lib/libonnxruntime*.dylib "$FRAMEWORKS/"
+
+          # Re-sign ad hoc after injecting dylibs so macOS Gatekeeper accepts the bundle locally
+          codesign --force --deep --sign - "$APP_BUNDLE"
+
+          mkdir -p release
+          ditto -c -k --keepParent "$APP_BUNDLE" release/Foldjay-macos-arm64.zip
+
+          DMG_STAGE="$(mktemp -d)"
+          cp -R "$APP_BUNDLE" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create \
+            -volname "Foldjay" \
+            -srcfolder "$DMG_STAGE" \
+            -ov -format UDZO \
+            release/Foldjay-macos-arm64.dmg
+          rm -rf "$DMG_STAGE"
+
+          ls -lh release/
+
+      - name: Upload macOS build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: foldjay-macos-arm64
+          path: |
+            release/Foldjay-macos-arm64.dmg
+            release/Foldjay-macos-arm64.zip
+          retention-days: 14
+
+  build-windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }} and NSH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Invoke-WebRequest `
+            -Uri "https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1" `
+            -OutFile "$env:TEMP\install-blood.ps1"
+          & powershell -ExecutionPolicy Bypass -File "$env:TEMP\install-blood.ps1" -Version $env:BLOOD_VERSION -SkipDoctor
+
+          irm https://nsh.dev/install.ps1 | iex
+
+          $bloodBin = Join-Path $env:LOCALAPPDATA "Programs\Blood\bin"
+          $nshUserBin = Join-Path $env:USERPROFILE ".nsh\bin"
+          $nshLocalBin = Join-Path $env:LOCALAPPDATA "nsh\bin"
+          foreach ($dir in @($bloodBin, $nshUserBin, $nshLocalBin)) {
+            if (Test-Path $dir) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH = "$dir;$env:PATH"
+            }
+          }
+
+          blood --version
+          nsh --version
+
+      - name: Build Blood core DLL & fetch ONNX Runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & .\app\scripts\setup-local.ps1 -NoModel
+
+      - name: Typecheck and package Foldjay Windows executable
+        shell: pwsh
+        working-directory: app
+        run: |
+          $ErrorActionPreference = "Stop"
+          nsh check
+          nsh package --target windows --out dist
+
+      - name: Bundle native core & ONNX Runtime DLLs and create portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Get-ChildItem -Path "app\dist" -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "No packaged .exe found under app\dist"
+            Get-ChildItem -Path "app\dist" -Recurse
+            exit 1
+          }
+
+          $pkgDir = $exe.Directory.FullName
+          Copy-Item -Force "core\dist\jevet_core.dll" -Destination $pkgDir
+          Copy-Item -Force "app\.local-runtime\onnxruntime\lib\*.dll" -Destination $pkgDir
+
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $outZip = Resolve-Path "release" | ForEach-Object { Join-Path $_ "Foldjay-windows-x64.zip" }
+          if (Test-Path $outZip) { Remove-Item -Force $outZip }
+          Compress-Archive -Path (Join-Path $pkgDir "*") -DestinationPath $outZip -Force
+
+          Get-Item $outZip | Format-Table Name, Length
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foldjay-windows-x64
+          path: release/Foldjay-windows-x64.zip
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
         with:
           files: |
-            release/**/*.exe
-            release/**/*.dmg
-          fail_on_unmatched_files: false
+            release-assets/*.dmg
+            release-assets/*.zip
           draft: false
           prerelease: false
           generate_release_notes: true
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          make_latest: true
-          token: ${{ secrets.TOKEN }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.TOKEN }}
-

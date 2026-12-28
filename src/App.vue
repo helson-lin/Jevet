@@ -98,9 +98,7 @@ const jumpHome = () => router.push({ path: '/' })
     <div class="flex w-14  bg-white dark:bg-zinc-900  backdrop-blur-sm px-4 py-1 sticky top-0 z-50"
       v-if="route.path !== '/preview'">
       <div class="flex flex-col justify-between h-full w-full">
-        <!-- <div class="flex">
-        <span class="text-xl font-semibold bg-gradient-to-r from-green-600 to-green-600 bg-clip-text text-transparent" @click="jumpHome">2</span>
-      </div> -->
+        <img src="/logo.svg" :alt="$t('app.title')" class="mt-2 mb-1 size-8 self-center shrink-0" />
         <!-- 快捷按钮 -->
         <div class="w-full flex flex-col flex-1 items-center py-2">
           <div

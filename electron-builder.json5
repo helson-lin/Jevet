@@ -8,7 +8,7 @@
     "**/node_modules/png2icons/**/*",
     "**/node_modules/onnxruntime-node/**/*"
   ],
-  "productName": "Jevet",
+  "productName": "Foldjay",
   "directories": {
     "output": "release/${version}"
   },
@@ -58,6 +58,7 @@
     "deleteAppDataOnUninstall": false
   },
   "linux": {
+    "icon": "public/logo.png",
     "target": [
       "AppImage"
     ],

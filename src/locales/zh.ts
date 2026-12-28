@@ -1,6 +1,6 @@
 export default {
   app: {
-    title: 'Jevet',
+    title: 'Foldjay 叠羽',
     settings: '设置',
     github: '查看 GitHub',
     iconGenerator: '图标生成器',
@@ -8,8 +8,8 @@ export default {
   },
   // 开源提示
   opensource: {
-    title: '🎉 开源免费软件',
-    description: 'Jevet 是完全免费的开源软件，永久免费使用',
+    title: 'Foldjay 叠羽',
+    description: 'Foldjay 是开源软件，可永久免费使用。',
     warning: '⚠️ 切勿为此软件付费！如有人向您收费，请立即举报',
     github: '查看源代码',
     report: '问题反馈',
@@ -204,4 +204,4 @@ export default {
     zoomIn: '放大',
     zoomOut: '缩小'
   }
-} 
+}

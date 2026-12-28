@@ -2,7 +2,7 @@ import { app, BrowserWindow, shell, nativeTheme } from "electron";
 import path from "node:path";
 import os from "node:os";
 import fs from 'node:fs';
-import { VITE_DEV_SERVER_URL, PUBLIC_DIR, RENDERER_DIST, __dirname } from "./config";
+import { VITE_DEV_SERVER_URL, WINDOW_ICON, RENDERER_DIST, __dirname } from "./config";
 import { setupWindowHandlers } from "./ipc/window";
 import { setupFileHandlers } from "./ipc/file";
 import { setupImageHandlers } from "./ipc/image";
@@ -94,10 +94,10 @@ const indexHtml = path.join(RENDERER_DIST, "index.html");
 
 async function createWindow() {
   win = new BrowserWindow({
-    title: "Jevet",
+    title: app.getName(),
     width: 900,
     height: 670,
-    icon: path.join(PUBLIC_DIR, "favicon.ico"),
+    icon: WINDOW_ICON,
     webPreferences: {
       preload,
       webSecurity: false,

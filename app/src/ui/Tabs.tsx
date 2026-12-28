@@ -38,10 +38,10 @@ export function SidebarTabs<T extends string>(props: {
                 tone={active() ? "accent-foreground" : "muted"}
               />
               <Text
-                class={`flex-1 text-sm whitespace-nowrap ${
+                class={`flex-1 text-sm font-medium whitespace-nowrap ${
                   active()
-                    ? "font-semibold text-accent-foreground"
-                    : "font-medium text-sidebar-foreground"
+                    ? "text-accent-foreground"
+                    : "text-sidebar-foreground"
                 }`}
               >
                 {item().label}
@@ -91,8 +91,8 @@ export function SegmentedTabs<T extends string>(props: {
               class="flex-1 items-center justify-center rounded-(--radius-inset) px-3 py-1 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Text
-                class={`text-xs whitespace-nowrap ${
-                  active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"
+                class={`text-xs font-medium whitespace-nowrap ${
+                  active() ? "text-foreground" : "text-muted-foreground"
                 }`}
               >
                 {opt().label}

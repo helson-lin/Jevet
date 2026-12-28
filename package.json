@@ -1,8 +1,9 @@
 {
-  "name": "Jevet",
+  "name": "foldjay",
+  "productName": "Foldjay",
   "version": "0.0.1",
   "main": "dist-electron/main/index.js",
-  "description": "Image handler",
+  "description": "Offline image compression, conversion, resizing and background removal",
   "author": "helson-lin",
   "license": "AGPL-3.0-only",
   "private": true,
@@ -20,6 +21,7 @@
   },
   "type": "module",
   "scripts": {
+    "icons": "node scripts/build-icons.mjs",
     "postinstall": "electron-builder install-app-deps",
     "dev": "vite",
     "dev:gc": "node --expose-gc node_modules/electron/dist/electron.js .",
@@ -42,7 +44,7 @@
     "sharp:linux": "del-cli./node_modules/sharp && npm install --platform=linux --arch=x64 sharp",
     "logs:show": "echo \"请在应用内通过日志查看器查看日志，或访问用户数据目录/logs文件夹\"",
     "logs:help": "echo \"日志功能: 1. 应用内访问 /logs 页面查看日志 2. 日志文件位于用户数据目录/logs 3. 支持实时查看、搜索、导出功能\"",
-    "logs:path": "echo \"日志文件路径: %APPDATA%/Jevet/logs (Windows) 或 ~/Library/Application Support/Jevet/logs (Mac)\""
+    "logs:path": "echo \"日志文件路径为 %APPDATA%/Foldjay/logs (Windows) 或 ~/Library/Application Support/Foldjay/logs (Mac)，从 Jevet 升级后仍使用原目录\""
   },
   "devDependencies": {
     "@electron/fuses": "^1.8.0",

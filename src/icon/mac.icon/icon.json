@@ -16,7 +16,7 @@
         {
           "blend-mode-specializations" : [
             {
-              "value" : "overlay"
+              "value" : "normal"
             },
             {
               "appearance" : "dark",
@@ -28,27 +28,18 @@
               "value" : "automatic"
             },
             {
-              "appearance" : "dark",
-              "value" : {
-                "linear-gradient" : [
-                  "extended-gray:1.00000,1.00000",
-                  "extended-gray:1.00000,1.00000"
-                ]
-              }
-            },
-            {
               "appearance" : "tinted",
               "value" : {
                 "solid" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
               }
             }
           ],
-          "glass" : true,
+          "glass" : false,
           "hidden" : false,
-          "image-name" : "image-gallery.svg",
-          "name" : "image-gallery",
+          "image-name" : "foldjay.svg",
+          "name" : "Foldjay",
           "position" : {
-            "scale" : 0.6,
+            "scale" : 0.8,
             "translation-in-points" : [
               0,
               0
@@ -63,7 +54,7 @@
       },
       "specular" : false,
       "translucency" : {
-        "enabled" : true,
+        "enabled" : false,
         "value" : 0.5
       }
     }

@@ -1,4 +1,4 @@
-/// `jevet_core`: Native Blood core library (cdylib) for Jevet.
+/// `jevet_core`: Native Blood core library (cdylib) for Foldjay.
 /// Provides pure-Blood image processing (`pkg/image`), model registry & MD5 verification,
 /// and cross-platform ONNX Runtime background removal via `dlopen`/`LoadLibrary`.
 Package {

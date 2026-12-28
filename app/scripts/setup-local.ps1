@@ -1,4 +1,4 @@
-# One-command local setup for Jevet on Windows (Blood cdylib + ONNX Runtime 1.21.0 + silueta.onnx).
+# One-command local setup for Foldjay on Windows (Blood cdylib + ONNX Runtime 1.21.0 + silueta.onnx).
 # Usage:
 #   .\app\scripts\setup-local.ps1
 #   .\app\scripts\setup-local.ps1 -NoModel
@@ -33,7 +33,7 @@ function Require-Tool($Name, $Hint) {
 
 Write-Host "==> Checking prerequisites (blood, nsh, cargo)..."
 Require-Tool "blood" "https://github.com/anomalyco/blood (v0.0.25+)"
-Require-Tool "nsh" "https://nsh.longbridge.com"
+Require-Tool "nsh" "https://nsh.dev"
 Require-Tool "cargo" "https://rustup.rs"
 
 $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLower()

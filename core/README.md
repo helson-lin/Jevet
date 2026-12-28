@@ -1,6 +1,6 @@
 # `jevet_core` — Blood Native Core (`cdylib`)
 
-Native C11 ABI core library for **Jevet**, written in **Blood (`v0.0.25`)**.
+Native C11 ABI core library for **Foldjay**, written in **Blood (`v0.0.25`)**.
 Replaces Node.js `sharp`, `png2icons`, and `onnxruntime-node` with a single ~1.4 MB shared library (`libjevet_core.{so,dylib,dll}`) that loads `libonnxruntime` dynamically via `dlopen` / `LoadLibraryW`.
 
 ## Capabilities
@@ -13,7 +13,7 @@ Replaces Node.js `sharp`, `png2icons`, and `onnxruntime-node` with a single ~1.4
   - Auto-detection of input/output tensor names, spatial dimensions, and `NCHW`/`NHWC` layout.
   - High-resolution RGB-preserving cutout (upsamples only the alpha mask via Lanczos), optional hard alpha threshold, and optional solid hex background replacement.
 - **Model Registry & Integrity (`src/models.blood`, `src/md5.blood`)**:
-  - Built-in catalog of all 6 Jevet models (`u2net`, `u2net_human_seg`, `silueta`, `isnet-general-use`, `rmbg-1.4`, `bria-rmbg-2.0`).
+  - Built-in catalog of all 6 Foldjay models (`u2net`, `u2net_human_seg`, `silueta`, `isnet-general-use`, `rmbg-1.4`, `bria-rmbg-2.0`).
   - Pure-Blood RFC 1321 MD5 verification with `.md5` sidecar cache.
 
 ## Build & Test

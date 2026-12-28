@@ -1,7 +1,8 @@
-import { Text } from "nsh";
+import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { motion } from "./motion";
+import { Spinner } from "./Spinner";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
 export type ButtonSize = "sm" | "md";
@@ -9,13 +10,13 @@ export type ButtonSize = "sm" | "md";
 function variantClasses(variant: ButtonVariant): string {
   switch (variant) {
     case "primary":
-      return "bg-primary hover:bg-primary/90 active:bg-primary/85 border border-primary";
+      return "bg-primary hover:bg-primary/90 active:bg-primary/80 border border-primary shadow-xs";
     case "destructive":
       return "bg-destructive hover:bg-destructive/90 active:bg-destructive/85 border border-destructive";
     case "ghost":
       return "bg-transparent hover:bg-muted active:bg-muted/80 border border-transparent";
     default:
-      return "bg-secondary hover:bg-secondary/80 active:bg-secondary/70 border border-border";
+      return "bg-card hover:bg-secondary active:bg-secondary/80 border border-border shadow-2xs";
   }
 }
 
@@ -55,7 +56,8 @@ export function Button(props: {
 }) {
   const variant = () => props.variant ?? "secondary";
   const sizeClass = () =>
-    (props.size ?? "md") === "sm" ? "h-7 px-2.5 gap-1.5" : "h-8 px-3.5 gap-2";
+    (props.size ?? "md") === "sm" ? "h-7 px-2.5" : "h-8 px-3.5";
+  const gapClass = () => ((props.size ?? "md") === "sm" ? "gap-1.5" : "gap-2");
 
   return (
     <BaseButton
@@ -64,14 +66,25 @@ export function Button(props: {
       testID={props.testID}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class={`flex-row items-center justify-center rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${motion.controlPress} ${sizeClass()} ${variantClasses(variant())} ${props.class ?? ""}`}
+      class={`relative flex-row items-center justify-center rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${motion.controlPress} ${sizeClass()} ${variantClasses(variant())} ${props.class ?? ""}`}
     >
-      <If when={props.icon}>
-        {(name) => <Icon name={name()} size={14} tone={iconTone(variant())} />}
+      <View
+        class={`flex-row items-center justify-center ${gapClass()} ${motion.opacityFade} ${
+          props.busy ? "opacity-0" : "opacity-100"
+        }`}
+      >
+        <If when={props.icon}>
+          <Icon name={props.icon!} size={14} tone={iconTone(variant())} />
+        </If>
+        <Text class={`text-sm font-medium whitespace-nowrap ${labelClasses(variant())}`}>
+          {props.label}
+        </Text>
+      </View>
+      <If when={props.busy}>
+        <View class="absolute inset-0 items-center justify-center pointer-events-none">
+          <Spinner size={14} tone={iconTone(variant())} />
+        </View>
       </If>
-      <Text class={`text-sm font-medium whitespace-nowrap ${labelClasses(variant())}`}>
-        {props.busy ? `${props.label}…` : props.label}
-      </Text>
     </BaseButton>
   );
 }
