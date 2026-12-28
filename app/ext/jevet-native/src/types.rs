@@ -52,10 +52,18 @@ pub struct CompressOptions {
     pub filter: Option<String>,
     /// Output format: `"png"`, `"jpeg"`, `"webp"`, `"bmp"`, `"gif"`, `"qoi"`, or `"ico"`.
     pub format: Option<String>,
-    /// Lossy output quality (`1..100`, used for JPEG).
+    /// Lossy output quality (`1..100`, used for JPEG / lossy WebP / quantized PNG).
     pub quality: Option<u32>,
     /// Hex background color (`"#ffffff"`) used when flattening alpha for opaque formats.
     pub bg_hex: Option<String>,
+    /// Optional target maximum output size in bytes (`0` or `None` disables budget mode).
+    pub max_bytes: Option<u64>,
+    /// Enable lossy palette quantization (TinyPNG-style) when encoding PNG.
+    pub png_quantize: Option<bool>,
+    /// Enable lossy WebP encoding (uses `quality` / `max_bytes`) instead of lossless WebP.
+    pub webp_lossy: Option<bool>,
+    /// Embed multiple icon resolutions (`16..256`) when encoding ICO.
+    pub multi_size_ico: Option<bool>,
 }
 
 /// Payload serialized to Blood's `jevet_compress_file` JSON parameter.
@@ -68,6 +76,8 @@ pub(crate) struct BloodCompressPayload {
     pub format: String,
     pub quality: u32,
     pub bg_hex: String,
+    pub max_bytes: u64,
+    pub multi_size_ico: bool,
 }
 
 impl From<CompressOptions> for BloodCompressPayload {
@@ -80,6 +90,8 @@ impl From<CompressOptions> for BloodCompressPayload {
             format: o.format.unwrap_or_else(|| "png".to_owned()),
             quality: o.quality.unwrap_or(85),
             bg_hex: o.bg_hex.unwrap_or_else(|| "#ffffff".to_owned()),
+            max_bytes: o.max_bytes.unwrap_or(0),
+            multi_size_ico: o.multi_size_ico.unwrap_or(false),
         }
     }
 }
@@ -103,6 +115,12 @@ pub struct CompressResult {
     pub format: String,
     /// End-to-end processing time in milliseconds.
     pub elapsed_ms: f64,
+    /// Actual quality used (may be reduced during target-size budget search).
+    #[serde(default)]
+    pub used_quality: u32,
+    /// Whether the target byte budget (`max_bytes`) was satisfied.
+    #[serde(default)]
+    pub hit_budget: bool,
 }
 
 /// Options for ONNX background removal executed in Blood + ONNX Runtime.
@@ -219,4 +237,143 @@ pub struct ModelScanReport {
     pub model_dir: String,
     /// Status of each built-in model.
     pub models: Vec<ModelStatus>,
+}
+
+/// Options for Stage 1 two-stage cutout mask inference.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct MaskInferOptions {
+    /// CPU intra-op threads for ONNX Runtime.
+    pub threads: Option<i32>,
+    /// Attempt hardware acceleration (CoreML / DirectML / CUDA) with CPU fallback.
+    pub use_gpu: Option<bool>,
+    /// Normalization mode: `"auto"`, `"imagenet"`, `"rmbg"`, or `"unit"`.
+    pub norm_mode: Option<String>,
+}
+
+/// Payload serialized to Blood's `jevet_infer_mask_file` JSON parameter.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BloodMaskInferPayload {
+    pub threads: i32,
+    pub use_gpu: bool,
+    pub norm_mode: String,
+}
+
+impl From<MaskInferOptions> for BloodMaskInferPayload {
+    fn from(o: MaskInferOptions) -> Self {
+        Self {
+            threads: o.threads.unwrap_or(4),
+            use_gpu: o.use_gpu.unwrap_or(false),
+            norm_mode: o.norm_mode.unwrap_or_else(|| "auto".to_owned()),
+        }
+    }
+}
+
+/// Timing & metadata returned by Stage 1 ONNX mask inference.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct MaskInferResult {
+    pub orig_w: u32,
+    pub orig_h: u32,
+    pub model_w: u32,
+    pub model_h: u32,
+    pub active_ep: String,
+    pub norm_mode: String,
+    pub decode_ms: f64,
+    pub preprocess_ms: f64,
+    pub infer_ms: f64,
+    pub mask_ms: f64,
+    pub total_ms: f64,
+}
+
+/// Options for Stage 2 pure-CPU cutout recomposition (edge refine, framing, shadow, stroke, bg).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct ComposeCutoutOptions {
+    pub output_format: Option<String>,
+    pub quality: Option<u32>,
+    pub max_bytes: Option<u64>,
+    pub alpha_threshold: Option<u32>,
+    pub decontaminate: Option<u32>,
+    pub edge_shift: Option<i32>,
+    pub edge_feather: Option<u32>,
+    pub trim: Option<bool>,
+    pub canvas_w: Option<u32>,
+    pub canvas_h: Option<u32>,
+    pub subject_scale: Option<f64>,
+    pub align: Option<String>,
+    pub shadow_opacity: Option<u32>,
+    pub stroke_px: Option<u32>,
+    pub stroke_hex: Option<String>,
+    pub bg_hex: Option<String>,
+    pub mask_only: Option<bool>,
+}
+
+/// Payload serialized to Blood's `jevet_compose_cutout_file` JSON parameter.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BloodComposeCutoutPayload {
+    pub output_format: String,
+    pub quality: u32,
+    pub max_bytes: u64,
+    pub alpha_threshold: u8,
+    pub decontaminate: u8,
+    pub edge_shift: i32,
+    pub edge_feather: u32,
+    pub trim: bool,
+    pub canvas_w: u32,
+    pub canvas_h: u32,
+    pub subject_scale: f64,
+    pub align: String,
+    pub shadow_opacity: u8,
+    pub stroke_px: u32,
+    pub stroke_hex: String,
+    pub bg_hex: String,
+    pub mask_only: bool,
+}
+
+impl From<ComposeCutoutOptions> for BloodComposeCutoutPayload {
+    fn from(o: ComposeCutoutOptions) -> Self {
+        Self {
+            output_format: o.output_format.unwrap_or_else(|| "png".to_owned()),
+            quality: o.quality.unwrap_or(95),
+            max_bytes: o.max_bytes.unwrap_or(0),
+            alpha_threshold: o.alpha_threshold.unwrap_or(0).min(255) as u8,
+            decontaminate: o.decontaminate.unwrap_or(0).min(100) as u8,
+            edge_shift: o.edge_shift.unwrap_or(0).clamp(-8, 8),
+            edge_feather: o.edge_feather.unwrap_or(0).min(12),
+            trim: o.trim.unwrap_or(false),
+            canvas_w: o.canvas_w.unwrap_or(0),
+            canvas_h: o.canvas_h.unwrap_or(0),
+            subject_scale: o.subject_scale.unwrap_or(0.85).clamp(0.1, 1.0),
+            align: o.align.unwrap_or_else(|| "center".to_owned()),
+            shadow_opacity: o.shadow_opacity.unwrap_or(0).min(100) as u8,
+            stroke_px: o.stroke_px.unwrap_or(0).min(32),
+            stroke_hex: o.stroke_hex.unwrap_or_else(|| "#ffffff".to_owned()),
+            bg_hex: o.bg_hex.unwrap_or_default(),
+            mask_only: o.mask_only.unwrap_or(false),
+        }
+    }
+}
+
+/// Statistics returned by Stage 2 cutout recomposition.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct ComposeCutoutResult {
+    pub orig_w: u32,
+    pub orig_h: u32,
+    pub out_w: u32,
+    pub out_h: u32,
+    pub out_bytes: u64,
+    pub output_format: String,
+    pub fg_ratio: f64,
+    pub used_quality: u32,
+    pub hit_budget: bool,
+    pub compose_ms: f64,
+    pub encode_ms: f64,
+    pub total_ms: f64,
+}
+
+/// One discovered image file returned by `JeveCore.expandInputPaths`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct ExpandedFile {
+    /// Absolute file path on disk.
+    pub path: String,
+    /// Relative directory under the dropped folder (empty string for directly selected files).
+    pub relative_dir: String,
 }

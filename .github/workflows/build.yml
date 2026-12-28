@@ -78,8 +78,9 @@ jobs:
           # Re-sign ad hoc after injecting dylibs so macOS Gatekeeper accepts the bundle locally
           codesign --force --deep --sign - "$APP_BUNDLE"
 
+          APP_VERSION="$(python3 -c 'import json; print(json.load(open("app/nsh.json"))["version"])')"
           mkdir -p release
-          ditto -c -k --keepParent "$APP_BUNDLE" release/Foldjay-macos-arm64.zip
+          ditto -c -k --keepParent "$APP_BUNDLE" "release/Foldjay-${APP_VERSION}-macos-arm64.zip"
 
           DMG_STAGE="$(mktemp -d)"
           cp -R "$APP_BUNDLE" "$DMG_STAGE/"
@@ -99,7 +100,7 @@ jobs:
           name: foldjay-macos-arm64
           path: |
             release/Foldjay-macos-arm64.dmg
-            release/Foldjay-macos-arm64.zip
+            release/Foldjay-*-macos-arm64.zip
           retention-days: 14
 
   build-windows:
@@ -166,8 +167,10 @@ jobs:
           Copy-Item -Force "core\dist\jevet_core.dll" -Destination $pkgDir
           Copy-Item -Force "app\.local-runtime\onnxruntime\lib\*.dll" -Destination $pkgDir
 
+          $appVersion = (Get-Content -Raw "app\nsh.json" | ConvertFrom-Json).version
           $release = (New-Item -ItemType Directory -Force -Path "release").FullName
-          Compress-Archive -LiteralPath $pkgDir -DestinationPath "$release\Foldjay-windows-x64.zip" -Force
+          $zipPath = "$release\Foldjay-$appVersion-windows-x64.zip"
+          Compress-Archive -LiteralPath $pkgDir -DestinationPath $zipPath -Force
 
           # The installer emitted by nsh package predates the DLL copies above.
           $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
@@ -180,8 +183,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $appVersion = (Get-Content -Raw "app\nsh.json" | ConvertFrom-Json).version
           $check = Join-Path $env:RUNNER_TEMP "foldjay-portable"
-          Expand-Archive -LiteralPath "release\Foldjay-windows-x64.zip" -DestinationPath $check
+          Expand-Archive -LiteralPath "release\Foldjay-$appVersion-windows-x64.zip" -DestinationPath $check
           $appDir = (Get-Item -LiteralPath "$check\Foldjay\Foldjay.exe").Directory.FullName
           Get-Item -LiteralPath "$appDir\nsh\bundle.nshc", "$appDir\onnxruntime_providers_shared.dll"
           $exports = @{
@@ -204,7 +208,7 @@ jobs:
         with:
           name: foldjay-windows-x64
           path: |
-            release/Foldjay-windows-x64.zip
+            release/Foldjay-*-windows-x64.zip
             release/Foldjay-setup.exe
           retention-days: 14
 
@@ -215,11 +219,41 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate signed update manifest (latest.json)
+        shell: bash
+        env:
+          NSH_UPDATER_SECRET: ${{ secrets.NSH_UPDATER_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NSH_UPDATER_SECRET:-}" ]; then
+            echo "::warning::NSH_UPDATER_SECRET secret is not set; skipping latest.json generation."
+            exit 0
+          fi
+
+          curl -fsSL https://nsh.dev/install.sh | sh
+          export PATH="$HOME/.nsh/bin:$PATH"
+
+          KEY_FILE="$(mktemp)"
+          chmod 600 "$KEY_FILE"
+          printf '%s' "$NSH_UPDATER_SECRET" > "$KEY_FILE"
+          trap 'rm -f "$KEY_FILE"' EXIT
+
+          nsh update-manifest \
+            --entry app \
+            --key "$KEY_FILE" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            -o release-assets \
+            release-assets/Foldjay-*-macos-arm64.zip \
+            release-assets/Foldjay-*-windows-x64.zip
 
       - name: List release assets
         run: ls -lh release-assets/
@@ -231,6 +265,8 @@ jobs:
             release-assets/*.dmg
             release-assets/*.exe
             release-assets/*.zip
+            release-assets/latest.json
+            release-assets/latest.json.sig
           draft: false
           prerelease: false
           generate_release_notes: true

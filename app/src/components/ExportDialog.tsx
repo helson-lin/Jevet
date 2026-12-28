@@ -1,29 +1,52 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Dialog } from "nsh/base";
+import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { FileDialog, isAvailable as desktopAvailable } from "nsh/desktop";
-import { formatCount, t } from "../i18n";
+import { formatCount, formatResizeAxisSummary, t } from "../i18n";
 import {
   activeTool,
   BG_SWATCHES,
   bgSwatchId,
+  compressMode,
+  computeResizeForItem,
+  type ConflictPolicy,
+  currentCutoutCanvas,
   currentFormat,
   currentItem,
+  cutoutBudgetKb,
+  cutoutCanvasPreset,
+  exportAlphaMask,
   exportBusy,
+  exportConflictPolicy,
   exportDialogBatch,
   exportDialogOpen,
+  exportNamingTpl,
   exportProgress,
   exportQueueItems,
+  exportUseOrigDir,
+  formatDisplayLabel,
+  formatOutputFileName,
   jpegQuality,
+  lockAspect,
+  middleEllipsis,
   modelMetaFor,
   queue,
+  resizeAxis,
+  resizeCustomized,
+  resizeFit,
+  resizeHeight,
+  resizeMode,
+  resizeNoUpscale,
+  resizePercent,
+  resizeWidth,
+  resolveExportFormat,
   settings,
-  sizeForItem,
-  stripExt,
+  targetMaxKb,
 } from "../store/appStore";
-import { Button, Icon, motion, ProgressBar } from "../ui";
+import { Badge, Button, easeLayout, Icon, motion, ProgressBar, Switch } from "../ui";
 
 export function ExportDialog() {
   const overrideDir = signal("");
+  const deliveryExpanded = signal(false);
 
   const targets = () => {
     if (exportDialogBatch()) return queue();
@@ -36,13 +59,38 @@ export function ExportDialog() {
   const summaryText = () => {
     const kind = activeTool();
     const fmt = currentFormat();
-    const parts = [t(kind), fmt];
+    const parts = [t(kind), formatDisplayLabel(fmt)];
     if (kind === "cut") {
       const sw = BG_SWATCHES.find((s) => s.id === bgSwatchId());
       parts.push(modelMetaFor(settings().selectedModel).name);
       if (sw) parts.push(t(sw.labelKey));
+      if (cutoutCanvasPreset() !== "original") parts.push(cutoutCanvasPreset());
+      if (cutoutBudgetKb() > 0) parts.push(`≤${cutoutBudgetKb()}KB`);
     } else if (kind === "compress") {
-      parts.push(fmt === "JPEG" ? `${jpegQuality()}%` : t("lossless"));
+      parts.push(
+        compressMode() === "budget"
+          ? `≤${targetMaxKb()}KB`
+          : fmt === "JPEG"
+            ? `${jpegQuality()}%`
+            : `Q${jpegQuality()}`,
+      );
+    } else if (kind === "resize") {
+      if (resizeMode() === "percent") {
+        parts.push(`${resizePercent()}%`);
+      } else if (!lockAspect()) {
+        const fit = resizeFit();
+        parts.push(
+          fit === "cover" ? t("fitCover") : fit === "contain" ? t("fitContain") : t("fitFill"),
+        );
+      } else if (resizeCustomized()) {
+        const axis = resizeAxis();
+        parts.push(formatResizeAxisSummary(axis, axis === "h" ? resizeHeight() : resizeWidth()));
+      } else {
+        parts.push(t("keep"));
+      }
+      if (resizeNoUpscale() && (lockAspect() || resizeFit() === "contain")) {
+        parts.push(t("noUpscale"));
+      }
     }
     return `${exportDialogBatch() ? `${formatCount(targets().length)} · ` : ""}${parts.join(" · ")}`;
   };
@@ -52,6 +100,12 @@ export function ExportDialog() {
     const dir = await FileDialog.openFolder({ title: t("saveTo") });
     if (dir) overrideDir.set(dir);
   };
+
+  const conflictChoices: { id: ConflictPolicy; label: string }[] = [
+    { id: "increment", label: t("conflictIncrement") },
+    { id: "overwrite", label: t("conflictOverwrite") },
+    { id: "skip", label: t("conflictSkip") },
+  ];
 
   return (
     <Dialog
@@ -65,9 +119,9 @@ export function ExportDialog() {
       closeOnEscape={!exportBusy()}
       closeOnBackdropPress={!exportBusy()}
       backdropClass="bg-black/45"
-      class="m-auto w-112 max-w-[94%] max-h-[88%] overflow-hidden rounded-2xl border border-border bg-popover p-5 shadow-2xl"
+      class="m-auto w-116 max-w-[94%] max-h-[88%] overflow-hidden rounded-2xl border border-border bg-popover p-5 shadow-2xl"
     >
-      <View class="gap-3.5">
+      <View class="gap-3">
         <View class="flex-row items-center justify-between">
           <Text class="text-base font-semibold text-popover-foreground">
             {exportDialogBatch() ? t("all") : t("one")}
@@ -93,52 +147,175 @@ export function ExportDialog() {
         </View>
 
         {/* Per-file output preview list */}
-        <Scroll class="max-h-56 rounded-xl border border-border bg-surface-inset">
+        <Scroll class="max-h-50 rounded-xl border border-border bg-surface-inset">
           <Each of={targets()} key={(item) => item.id}>
-            {(item) => {
-              const outName = () =>
-                `${stripExt(item().fileName)}-${activeTool()}.${currentFormat().toLowerCase()}`;
-              const sz = () => sizeForItem(item());
+            {(item, idx) => {
+              const comp = () => computeResizeForItem(item());
+              const cutCanvas = () => currentCutoutCanvas();
+              const outName = () => {
+                const ext = resolveExportFormat(activeTool(), item());
+                const w = activeTool() === "cut" && cutCanvas().w > 0 ? cutCanvas().w : comp().w;
+                const h = activeTool() === "cut" && cutCanvas().h > 0 ? cutCanvas().h : comp().h;
+                return formatOutputFileName(item(), activeTool(), ext, idx(), w, h);
+              };
+              const dimText = () => {
+                const s = comp();
+                const info = item().info;
+                if (activeTool() === "cut" && cutCanvas().w > 0) {
+                  return `${info?.width ?? s.w} × ${info?.height ?? s.h} → ${cutCanvas().w} × ${cutCanvas().h} px`;
+                }
+                if (
+                  activeTool() === "resize" &&
+                  info &&
+                  (s.w !== info.width || s.h !== info.height)
+                ) {
+                  return `${info.width} × ${info.height} → ${s.w} × ${s.h} px`;
+                }
+                return `${s.w} × ${s.h} px`;
+              };
+              const statusBadge = () => {
+                if (activeTool() === "resize") {
+                  const s = comp();
+                  if (s.clamped) return { label: t("clampedTag"), tone: "warning" as const };
+                  if (s.upscaled) return { label: `↑ ${t("upscaleTag")}`, tone: "warning" as const };
+                  if (s.keptOriginal) return { label: t("keptTag"), tone: "success" as const };
+                }
+                if (activeTool() === "compress" && compressMode() === "budget") {
+                  return { label: `≤${targetMaxKb()}KB`, tone: "neutral" as const };
+                }
+                if (activeTool() === "cut" && cutoutBudgetKb() > 0) {
+                  return { label: `≤${cutoutBudgetKb()}KB`, tone: "neutral" as const };
+                }
+                return null;
+              };
               return (
                 <View class="flex-row items-center gap-3 border-b border-border px-3 py-2">
-                  <View class="size-10 overflow-hidden rounded-md border border-border bg-card">
+                  <View class="size-9.5 overflow-hidden rounded-md border border-border bg-card shrink-0">
                     <Image src={item().inputPath} class="size-full object-cover" />
                   </View>
                   <View class="flex-1 min-w-0 gap-0.5">
                     <Text class="truncate text-xs font-semibold text-foreground">
-                      {outName()}
+                      {middleEllipsis(outName(), 34)}
                     </Text>
                     <Text
                       class="text-[11px] text-muted-foreground"
                       style={{ fontVariant: ["tabular-nums"] }}
                     >
-                      {`${sz().w} × ${sz().h} px`}
+                      {dimText()}
                     </Text>
                   </View>
+                  <If when={statusBadge()}>
+                    {(b) => <Badge label={b().label} tone={b().tone} />}
+                  </If>
                 </View>
               );
             }}
           </Each>
         </Scroll>
 
-        {/* Destination override (single export only) */}
-        <View class="flex-row items-center justify-between gap-2 rounded-xl border border-border bg-surface-inset px-3 py-2">
-          <View class="flex-1 min-w-0 gap-0.5">
-            <Text class="text-xs font-medium text-foreground">{t("saveTo")}</Text>
-            <Text class="truncate text-[11px] font-mono text-muted-foreground">{targetDir()}</Text>
+        {/* Destination Folder */}
+        <If when={!exportUseOrigDir()}>
+          <View class="flex-row items-center justify-between gap-2 rounded-xl border border-border bg-surface-inset px-3 py-2">
+            <View class="flex-1 min-w-0 gap-0.5">
+              <Text class="text-xs font-medium text-foreground">{t("saveTo")}</Text>
+              <Text class="truncate text-[11px] font-mono text-muted-foreground">
+                {targetDir()}
+              </Text>
+            </View>
+            <Button
+              label={t("browse")}
+              variant="secondary"
+              size="sm"
+              disabled={exportBusy()}
+              onPress={() => {
+                void pickExportFolder();
+              }}
+            />
           </View>
-          <Button
-            label={t("browse")}
-            variant="secondary"
-            size="sm"
-            disabled={exportBusy()}
+        </If>
+
+        {/* Collapsible Delivery Options */}
+        <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
+          <BaseButton
+            testID="export-delivery-toggle"
+            accessibilityLabel={t("deliveryOptions")}
             onPress={() => {
-              void pickExportFolder();
+              easeLayout(150);
+              deliveryExpanded.set(!deliveryExpanded());
             }}
-          />
+            class={`h-9 flex-row items-center justify-between px-3 hover:bg-secondary/60 ${motion.colorFade}`}
+          >
+            <View class="flex-row items-center gap-1.5">
+              <Icon
+                name={deliveryExpanded() ? "chevron-down" : "chevron-right"}
+                size={12}
+                tone="muted"
+              />
+              <Text class="text-xs font-medium text-foreground">{t("deliveryOptions")}</Text>
+            </View>
+            <Text class="font-mono text-[11px] text-muted-foreground">{exportNamingTpl()}</Text>
+          </BaseButton>
+
+          <If when={deliveryExpanded()}>
+            <View class="gap-2.5 border-t border-border px-3 py-2.5">
+              <View class="gap-1">
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {t("namingTemplate")}
+                </Text>
+                <Input
+                  testID="export-naming-input"
+                  value={exportNamingTpl()}
+                  placeholder="{name}-{tool}"
+                  onChange={({ value }) => exportNamingTpl.set(value)}
+                  class="h-8 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground"
+                />
+              </View>
+
+              <View class="gap-1">
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {t("conflictPolicy")}
+                </Text>
+                <View class="h-8 flex-row items-center rounded-md border border-border bg-muted p-0.5">
+                  <Each of={conflictChoices} key={(c) => c.id}>
+                    {(choice) => (
+                      <BaseButton
+                        onPress={() => exportConflictPolicy.set(choice().id)}
+                        class={`flex-1 h-6.5 items-center justify-center rounded-[5px] ${
+                          exportConflictPolicy() === choice().id ? "bg-card shadow-2xs" : ""
+                        }`}
+                      >
+                        <Text class="text-[11px] font-medium text-foreground">
+                          {choice().label}
+                        </Text>
+                      </BaseButton>
+                    )}
+                  </Each>
+                </View>
+                <If when={exportConflictPolicy() === "overwrite"}>
+                  <Text class="text-[11px] text-destructive">{t("overwriteWarn")}</Text>
+                </If>
+              </View>
+
+              <Switch
+                compact
+                label={t("useOrigDir")}
+                checked={exportUseOrigDir()}
+                onChange={exportUseOrigDir.set}
+              />
+
+              <If when={activeTool() === "cut"}>
+                <Switch
+                  compact
+                  label={t("coExportMask")}
+                  checked={exportAlphaMask()}
+                  onChange={exportAlphaMask.set}
+                />
+              </If>
+            </View>
+          </If>
         </View>
 
-        {/* Reserved fixed-height progress/status slot so clicking Export never pushes footer down */}
+        {/* Reserved fixed-height progress/status slot */}
         <View class="h-8 justify-center">
           <If
             when={exportBusy()}
@@ -157,7 +334,7 @@ export function ExportDialog() {
           </If>
         </View>
 
-        <View class="flex-row items-center justify-end gap-2 pt-1">
+        <View class="flex-row items-center justify-end gap-2 pt-0.5">
           <Button
             label={t("cancel")}
             variant="secondary"

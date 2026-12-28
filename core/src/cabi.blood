@@ -283,6 +283,159 @@ pub fn jevet_remove_bg_file(
     }
 }
 
+/// Runs Stage 1 of two-stage cutout: ONNX inference returning an upsampled grayscale PNG mask file
+/// and JSON (`MaskInferResult`) in `result_json_out`.
+@export("jevet_infer_mask_file")
+pub fn jevet_infer_mask_file(
+    model_path_utf8: [u8],
+    in_path_utf8: [u8],
+    mask_out_path_utf8: [u8],
+    options_json_utf8: [u8],
+    mut result_json_out: [u8],
+) -> i64 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let model_path = std.text.from_utf8_slice(model_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("model_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let in_path = std.text.from_utf8_slice(in_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("in_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let mask_out_path = std.text.from_utf8_slice(mask_out_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("mask_out_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts_str = std.text.from_utf8_slice(options_json_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("options_json is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts = if opts_str.trim().is_empty() {
+                MaskInferOptions {}
+            } else {
+                std.json.decode<MaskInferOptions>(opts_str) catch {
+                    std.json.Bad { .. } => {
+                        set_err("invalid MaskInferOptions JSON")
+                        return ERR_INVALID_JSON.to_i64()
+                    }
+                }
+            }
+
+            let raw = std.sys.Fs.read(in_path) catch {
+                std.sys.IoError { .. } => {
+                    set_err("failed to read input file: ${in_path}")
+                    return ERR_IO.to_i64()
+                }
+            }
+            let res = try infer_mask_bytes(model_path, raw.view_of(), opts)
+            let (mask_bytes, stats) = match res {
+                .Ok(v) => move v
+                .Err(e) => {
+                    let probe: Vec<u8> = []
+                    if OrtFfi.jort_get_last_error(mut probe.items.slice_mut(0u64, 0u64)) == 0i64 {
+                        set_err(error_message(e))
+                    }
+                    return error_code(e).to_i64()
+                }
+            }
+            let wr = try std.sys.Fs.write(mask_out_path, mask_bytes)
+            if wr is .Err(_) {
+                set_err("failed to write mask file: ${mask_out_path}")
+                return ERR_IO.to_i64()
+            }
+            write_str_to_buf(std.json.encode(stats), mut result_json_out)
+        }
+    }
+}
+
+/// Runs Stage 2 of two-stage cutout: pure-CPU recomposition from `in_path` + `mask_path`
+/// according to `options_json_utf8` (`ComposeCutoutOptions`), writing JSON (`ComposeCutoutResult`).
+@export("jevet_compose_cutout_file")
+pub fn jevet_compose_cutout_file(
+    in_path_utf8: [u8],
+    mask_path_utf8: [u8],
+    out_path_utf8: [u8],
+    options_json_utf8: [u8],
+    mut result_json_out: [u8],
+) -> i64 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let in_path = std.text.from_utf8_slice(in_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("in_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let mask_path = std.text.from_utf8_slice(mask_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("mask_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let out_path = std.text.from_utf8_slice(out_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("out_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts_str = std.text.from_utf8_slice(options_json_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("options_json is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts = if opts_str.trim().is_empty() {
+                ComposeCutoutOptions {}
+            } else {
+                std.json.decode<ComposeCutoutOptions>(opts_str) catch {
+                    std.json.Bad { .. } => {
+                        set_err("invalid ComposeCutoutOptions JSON")
+                        return ERR_INVALID_JSON.to_i64()
+                    }
+                }
+            }
+
+            let src_raw = std.sys.Fs.read(in_path) catch {
+                std.sys.IoError { .. } => {
+                    set_err("failed to read input file: ${in_path}")
+                    return ERR_IO.to_i64()
+                }
+            }
+            let mask_raw = std.sys.Fs.read(mask_path) catch {
+                std.sys.IoError { .. } => {
+                    set_err("failed to read mask file: ${mask_path}")
+                    return ERR_IO.to_i64()
+                }
+            }
+            let res = try compose_cutout_bytes(src_raw.view_of(), mask_raw.view_of(), opts)
+            let (out_bytes, stats) = match res {
+                .Ok(v) => move v
+                .Err(e) => {
+                    set_err(error_message(e))
+                    return error_code(e).to_i64()
+                }
+            }
+            let wr = try std.sys.Fs.write(out_path, out_bytes)
+            if wr is .Err(_) {
+                set_err("failed to write output file: ${out_path}")
+                return ERR_IO.to_i64()
+            }
+            write_str_to_buf(std.json.encode(stats), mut result_json_out)
+        }
+    }
+}
+
 /// Scans `model_dir_utf8` for all built-in Foldjay ONNX models and writes JSON (`ModelScanReport`) to `json_out`.
 @export("jevet_models_scan")
 pub fn jevet_models_scan(model_dir_utf8: [u8], mut json_out: [u8]) -> i64 {

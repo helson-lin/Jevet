@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use libloading::Library;
 
 use crate::types::{
-    BloodCompressPayload, BloodRemoveBgPayload, CompressOptions, CompressResult, CoreStatus,
-    ImageInfo, ModelScanReport, RemoveBgOptions, RemoveBgResult,
+    BloodComposeCutoutPayload, BloodCompressPayload, BloodMaskInferPayload, BloodRemoveBgPayload,
+    ComposeCutoutOptions, ComposeCutoutResult, CompressOptions, CompressResult, CoreStatus,
+    ImageInfo, MaskInferOptions, MaskInferResult, ModelScanReport, RemoveBgOptions, RemoveBgResult,
 };
 
 type FnVersion = unsafe extern "C" fn(*mut u8, usize) -> i64;
@@ -43,6 +44,30 @@ type FnRemoveBgFile = unsafe extern "C" fn(
     *mut u8,
     usize,
 ) -> i64;
+type FnInferMaskFile = unsafe extern "C" fn(
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *mut u8,
+    usize,
+) -> i64;
+type FnComposeCutoutFile = unsafe extern "C" fn(
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *mut u8,
+    usize,
+) -> i64;
 type FnModelsScan = unsafe extern "C" fn(*const u8, usize, *mut u8, usize) -> i64;
 type FnVerifyMd5 = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32;
 type FnThreadEnter = unsafe extern "C" fn() -> i32;
@@ -63,6 +88,8 @@ pub(crate) struct LoadedCore {
     jevet_probe_image_file: FnProbeImage,
     jevet_compress_file: FnCompressFile,
     jevet_remove_bg_file: FnRemoveBgFile,
+    jevet_infer_mask_file: FnInferMaskFile,
+    jevet_compose_cutout_file: FnComposeCutoutFile,
     jevet_models_scan: FnModelsScan,
     jevet_verify_md5: FnVerifyMd5,
     blood_thread_enter: FnThreadEnter,
@@ -330,6 +357,9 @@ fn open_core_at(path: &Path) -> Result<Arc<LoadedCore>, String> {
     let jevet_probe_image_file: FnProbeImage = load_symbol(&lib, b"jevet_probe_image_file\0")?;
     let jevet_compress_file: FnCompressFile = load_symbol(&lib, b"jevet_compress_file\0")?;
     let jevet_remove_bg_file: FnRemoveBgFile = load_symbol(&lib, b"jevet_remove_bg_file\0")?;
+    let jevet_infer_mask_file: FnInferMaskFile = load_symbol(&lib, b"jevet_infer_mask_file\0")?;
+    let jevet_compose_cutout_file: FnComposeCutoutFile =
+        load_symbol(&lib, b"jevet_compose_cutout_file\0")?;
     let jevet_models_scan: FnModelsScan = load_symbol(&lib, b"jevet_models_scan\0")?;
     let jevet_verify_md5: FnVerifyMd5 = load_symbol(&lib, b"jevet_verify_md5\0")?;
     let blood_thread_enter: FnThreadEnter = load_symbol(&lib, b"blood_thread_enter\0")?;
@@ -350,6 +380,8 @@ fn open_core_at(path: &Path) -> Result<Arc<LoadedCore>, String> {
         jevet_probe_image_file,
         jevet_compress_file,
         jevet_remove_bg_file,
+        jevet_infer_mask_file,
+        jevet_compose_cutout_file,
         jevet_models_scan,
         jevet_verify_md5,
         blood_thread_enter,
@@ -560,6 +592,10 @@ pub fn compress_file(
             format: None,
             quality: None,
             bg_hex: None,
+            max_bytes: None,
+            png_quantize: None,
+            webp_lossy: None,
+            multi_size_ico: None,
         })
         .into();
     let opts_json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
@@ -629,6 +665,76 @@ pub fn remove_bg_file(
     }
     serde_json::from_slice(&out[..n as usize])
         .map_err(|e| format!("invalid RemoveBgResult JSON: {e}"))
+}
+
+/// Runs Stage 1 ONNX mask inference and writes an upsampled grayscale PNG mask file.
+pub fn infer_mask_file(
+    model_path: &str,
+    in_path: &str,
+    mask_out_path: &str,
+    options: Option<MaskInferOptions>,
+) -> Result<MaskInferResult, String> {
+    let core = ensure_core_loaded(None)?;
+    let payload: BloodMaskInferPayload = options.unwrap_or_default().into();
+    let opts_json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+
+    let guard = BloodThreadGuard::enter(&core);
+    let mut out = vec![0u8; 4096];
+    let n = unsafe {
+        (core.jevet_infer_mask_file)(
+            model_path.as_ptr(),
+            model_path.len(),
+            in_path.as_ptr(),
+            in_path.len(),
+            mask_out_path.as_ptr(),
+            mask_out_path.len(),
+            opts_json.as_ptr(),
+            opts_json.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    guard.check_trap()?;
+    if n < 0 {
+        return Err(guard.last_error(n));
+    }
+    serde_json::from_slice(&out[..n as usize])
+        .map_err(|e| format!("invalid MaskInferResult JSON: {e}"))
+}
+
+/// Runs Stage 2 pure-CPU cutout recomposition from a cached alpha mask and source image.
+pub fn compose_cutout_file(
+    in_path: &str,
+    mask_path: &str,
+    out_path: &str,
+    options: Option<ComposeCutoutOptions>,
+) -> Result<ComposeCutoutResult, String> {
+    let core = ensure_core_loaded(None)?;
+    let payload: BloodComposeCutoutPayload = options.unwrap_or_default().into();
+    let opts_json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+
+    let guard = BloodThreadGuard::enter(&core);
+    let mut out = vec![0u8; 4096];
+    let n = unsafe {
+        (core.jevet_compose_cutout_file)(
+            in_path.as_ptr(),
+            in_path.len(),
+            mask_path.as_ptr(),
+            mask_path.len(),
+            out_path.as_ptr(),
+            out_path.len(),
+            opts_json.as_ptr(),
+            opts_json.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    guard.check_trap()?;
+    if n < 0 {
+        return Err(guard.last_error(n));
+    }
+    serde_json::from_slice(&out[..n as usize])
+        .map_err(|e| format!("invalid ComposeCutoutResult JSON: {e}"))
 }
 
 /// Scans `model_dir` for all built-in Foldjay ONNX models and verifies their MD5 hashes.

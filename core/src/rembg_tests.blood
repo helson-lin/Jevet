@@ -102,4 +102,154 @@ test "options structs round-trip cleanly through std.json" {
     let ro = RemoveBgOptions { output_format: "jpeg", quality: 90u32, threads: 6i32, use_gpu: true, alpha_threshold: 128u8, bg_hex: "#ffffff" }
     let ro_back = std.json.decode<RemoveBgOptions>(std.json.encode(ro))?
     assert ro_back == ro
+
+    let mo = MaskInferOptions { threads: 6i32, use_gpu: true, norm_mode: "imagenet" }
+    assert std.json.decode<MaskInferOptions>(std.json.encode(mo))? == mo
+
+    let cco = ComposeCutoutOptions {
+        output_format: "jpeg",
+        quality: 90u32,
+        max_bytes: 512000u64,
+        decontaminate: 40u8,
+        edge_shift: -2i32,
+        edge_feather: 2u32,
+        trim: true,
+        canvas_w: 800u32,
+        canvas_h: 800u32,
+        subject_scale: 0.85,
+        align: "bottom",
+        shadow_opacity: 45u8,
+        stroke_px: 4u32,
+        stroke_hex: "#ffffff",
+        bg_hex: "#ffffff",
+        mask_only: false,
+    }
+    assert std.json.decode<ComposeCutoutOptions>(std.json.encode(cco))? == cco
+}
+
+test "erode_dilate_alpha, feather_alpha, find_alpha_bbox, and decontaminate_edges work cleanly" {
+    // 16x16 canvas with a 6x6 opaque red square in [5..11, 5..11] and 1px semi-transparent green-tinted rim
+    let w: u32 = 16u32
+    let h: u32 = 16u32
+    let n = w.to_u64() * h.to_u64()
+    let alpha: Vec<u8> = Vec.filled(n, 0u8)
+    let rgba: Vec<u8> = Vec.filled(n * 4u64, 0u8)
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let i = y.to_u64() * w.to_u64() + x.to_u64()
+            let p = i * 4u64
+            if x >= 5u32 && x <= 10u32 && y >= 5u32 && y <= 10u32 {
+                alpha[i] = 255u8
+                rgba[p] = 220u8
+                rgba[p + 1u64] = 30u8
+                rgba[p + 2u64] = 20u8
+                rgba[p + 3u64] = 255u8
+            } else if x >= 4u32 && x <= 11u32 && y >= 4u32 && y <= 11u32 {
+                alpha[i] = 100u8
+                rgba[p] = 40u8
+                rgba[p + 1u64] = 220u8 // green spill
+                rgba[p + 2u64] = 40u8
+                rgba[p + 3u64] = 100u8
+            }
+        }
+    }
+
+    // Bounding box of alpha >= 128 should be (5, 5, 6, 6)
+    let .Some((bx, by, bw, bh)) = find_alpha_bbox(alpha.view_of(), w, h, 128u8) else {
+        assert false
+        return
+    }
+    assert bx == 5u32 && by == 5u32 && bw == 6u32 && bh == 6u32
+
+    // Eroding by -1 shrinks opaque core from 6x6 to 4x4
+    let eroded = erode_dilate_alpha(alpha.view_of(), w, h, -1i32)
+    let .Some((_, _, ebw, ebh)) = find_alpha_bbox(eroded.view_of(), w, h, 250u8) else {
+        assert false
+        return
+    }
+    assert ebw == 4u32 && ebh == 4u32
+
+    // Dilating by +1 expands opaque core from 6x6 to 8x8
+    let dilated = erode_dilate_alpha(alpha.view_of(), w, h, 1i32)
+    let .Some((_, _, dbw, dbh)) = find_alpha_bbox(dilated.view_of(), w, h, 250u8) else {
+        assert false
+        return
+    }
+    assert dbw == 8u32 && dbh == 8u32
+
+    // Feathering softens hard corners
+    let feathered = feather_alpha(alpha.view_of(), w, h, 2u32)
+    assert feathered[3u64 * 16u64 + 5u64] > 0u8
+
+    // Decontamination shifts green-spilled semi-transparent edge pixel toward interior red
+    let decont = decontaminate_edges(rgba.view_of(), alpha.view_of(), w, h, 100u8)
+    let rim_p = (4u64 * 16u64 + 6u64) * 4u64
+    assert decont[rim_p] > rgba[rim_p]
+    assert decont[rim_p + 1u64] < rgba[rim_p + 1u64]
+}
+
+test "compose_cutout_bytes handles trim, 85% e-commerce framing, shadow, stroke, and mask_only" {
+    let w: u32 = 40u32
+    let h: u32 = 40u32
+    let src_px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
+    let mask_px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let inside = x >= 10u32 && x < 30u32 && y >= 10u32 && y < 30u32
+            src_px.push(if inside { 240u8 } else { 20u8 })
+            src_px.push(if inside { 80u8 } else { 220u8 })
+            src_px.push(40u8)
+            src_px.push(255u8)
+            let m: u8 = if inside { 255u8 } else { 0u8 }
+            mask_px.push(m)
+            mask_px.push(m)
+            mask_px.push(m)
+            mask_px.push(255u8)
+        }
+    }
+    let src_png = image.png_encode(image.Image { w, h, pixels: move src_px })?
+    let mask_png = image.png_encode(image.Image { w, h, pixels: move mask_px })?
+
+    // 1. Trim only -> 20x20
+    let (_, trim_res) = compose_cutout_bytes(
+        src_png.view_of(),
+        mask_png.view_of(),
+        ComposeCutoutOptions { trim: true },
+    )?
+    assert trim_res.out_w == 20u32 && trim_res.out_h == 20u32
+
+    // 2. E-commerce 100x100 white canvas + 85% fill + bottom align + shadow + stroke
+    let (ecom_bytes, ecom_res) = compose_cutout_bytes(
+        src_png.view_of(),
+        mask_png.view_of(),
+        ComposeCutoutOptions {
+            output_format: "png",
+            trim: true,
+            canvas_w: 100u32,
+            canvas_h: 100u32,
+            subject_scale: 0.85,
+            align: "bottom",
+            shadow_opacity: 60u8,
+            stroke_px: 2u32,
+            stroke_hex: "#00ff00",
+            bg_hex: "#ffffff",
+        },
+    )?
+    assert ecom_res.out_w == 100u32 && ecom_res.out_h == 100u32
+    let ecom_img = image.decode(ecom_bytes.view_of(), image.Caps.default())?
+    // Top-left corner is pure white #ffffff
+    assert ecom_img.pixels[0] == 255u8 && ecom_img.pixels[1] == 255u8 && ecom_img.pixels[2] == 255u8
+
+    // 3. Mask-only export outputs grayscale PNG of original dimensions
+    let (mask_out, mask_res) = compose_cutout_bytes(
+        src_png.view_of(),
+        mask_png.view_of(),
+        ComposeCutoutOptions { mask_only: true },
+    )?
+    assert mask_res.out_w == 40u32 && mask_res.out_h == 40u32
+    let mask_dec = image.decode(mask_out.view_of(), image.Caps.default())?
+    // (0,0) is black (0), (20,20) is white (255)
+    assert mask_dec.pixels[0] == 0u8
+    let mid_p = (20u64 * 40u64 + 20u64) * 4u64
+    assert mask_dec.pixels[mid_p] == 255u8
 }

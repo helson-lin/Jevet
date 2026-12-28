@@ -4,8 +4,11 @@ import { Image, token } from "nsh";
 import arrowLeftIcon from "../../assets/icons/arrow-left.svg";
 import checkIcon from "../../assets/icons/check.svg";
 import chevronDownIcon from "../../assets/icons/chevron-down.svg";
+import chevronRightIcon from "../../assets/icons/chevron-right.svg";
+import clipboardIcon from "../../assets/icons/clipboard.svg";
 import compressIcon from "../../assets/icons/compress.svg";
 import convertIcon from "../../assets/icons/convert.svg";
+import copyIcon from "../../assets/icons/copy.svg";
 import cpuIcon from "../../assets/icons/cpu.svg";
 import dragIcon from "../../assets/icons/drag.svg";
 import exportIcon from "../../assets/icons/export.svg";
@@ -15,12 +18,15 @@ import githubIcon from "../../assets/icons/github.svg";
 import globeIcon from "../../assets/icons/globe.svg";
 import imageIcon from "../../assets/icons/image.svg";
 import keyboardIcon from "../../assets/icons/keyboard.svg";
+import layersIcon from "../../assets/icons/layers.svg";
+import linkIcon from "../../assets/icons/link.svg";
 import loaderIcon from "../../assets/icons/loader.svg";
 import logoIcon from "../../assets/icons/logo.svg";
 import minusIcon from "../../assets/icons/minus.svg";
 import moonIcon from "../../assets/icons/moon.svg";
 import moreIcon from "../../assets/icons/more.svg";
 import panelLeftIcon from "../../assets/icons/panel-left.svg";
+import panelRightIcon from "../../assets/icons/panel-right.svg";
 import plusIcon from "../../assets/icons/plus.svg";
 import refreshIcon from "../../assets/icons/refresh.svg";
 import resizeIcon from "../../assets/icons/resize.svg";
@@ -30,8 +36,10 @@ import shieldIcon from "../../assets/icons/shield.svg";
 import slidersIcon from "../../assets/icons/sliders.svg";
 import sparklesIcon from "../../assets/icons/sparkles.svg";
 import sunIcon from "../../assets/icons/sun.svg";
+import swapIcon from "../../assets/icons/swap.svg";
 import terminalIcon from "../../assets/icons/terminal.svg";
 import trashIcon from "../../assets/icons/trash.svg";
+import unlinkIcon from "../../assets/icons/unlink.svg";
 import uploadIcon from "../../assets/icons/upload.svg";
 import wandIcon from "../../assets/icons/wand.svg";
 import xIcon from "../../assets/icons/x.svg";
@@ -40,8 +48,11 @@ const ICONS = {
   "arrow-left": arrowLeftIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
+  "chevron-right": chevronRightIcon,
+  clipboard: clipboardIcon,
   compress: compressIcon,
   convert: convertIcon,
+  copy: copyIcon,
   cpu: cpuIcon,
   drag: dragIcon,
   export: exportIcon,
@@ -51,12 +62,15 @@ const ICONS = {
   globe: globeIcon,
   image: imageIcon,
   keyboard: keyboardIcon,
+  layers: layersIcon,
+  link: linkIcon,
   loader: loaderIcon,
   logo: logoIcon,
   minus: minusIcon,
   moon: moonIcon,
   more: moreIcon,
   "panel-left": panelLeftIcon,
+  "panel-right": panelRightIcon,
   plus: plusIcon,
   refresh: refreshIcon,
   resize: resizeIcon,
@@ -66,8 +80,10 @@ const ICONS = {
   sliders: slidersIcon,
   sparkles: sparklesIcon,
   sun: sunIcon,
+  swap: swapIcon,
   terminal: terminalIcon,
   trash: trashIcon,
+  unlink: unlinkIcon,
   upload: uploadIcon,
   wand: wandIcon,
   x: xIcon,

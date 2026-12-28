@@ -9,6 +9,10 @@
   "version": "0.2.0",
   "build": 1,
   "theme": "theme.json",
+  "updater": {
+    "github": "helson-lin/Jevet",
+    "publicKey": "IMdDXhOjdVa7m0iLw26UCp3vHjGptryV9uw2X36fMEM="
+  },
   "capabilities": {
     "windows": true,
     "picker": true,

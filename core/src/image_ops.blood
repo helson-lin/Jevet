@@ -26,6 +26,10 @@ pub struct CompressOptions {
     pub quality: u32 = 85u32,
     /// Optional hex background color ("#ffffff" or "ffffff") when flattening alpha.
     pub bg_hex: str = "#ffffff",
+    /// Optional target maximum output size in bytes (0 = disabled; JPEG binary search).
+    pub max_bytes: u64 = 0u64,
+    /// When true and format is "ico", embeds multi-resolution PNG icons (16..256).
+    pub multi_size_ico: bool = false,
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -38,6 +42,8 @@ pub struct CompressResult {
     pub out_bytes: u64,
     pub format: str,
     pub elapsed_ms: f64,
+    pub used_quality: u32 = 85u32,
+    pub hit_budget: bool = false,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -260,48 +266,190 @@ pub fn crop_rgba(src: image.Image, x: u32, y: u32, w: u32, h: u32) -> image.Imag
     image.Image { w, h, pixels: move out }
 }
 
-/// Encodes an RGBA8 image into a standard Windows `.ico` container with embedded PNG payload.
-/// Automatically fits within ICO's 256×256 single-entry limit while preserving aspect ratio.
-pub fn encode_ico(src: image.Image) -> Vec<u8> fails { CoreError } {
-    let icon_img = if src.w > 256u32 || src.h > 256u32 {
-        let plan = compute_resize_plan(src.w, src.h, 256u32, 256u32, "contain")?
-        image.resample(src, plan.scale_w, plan.scale_h, .Lanczos) catch {
+/// Encodes an RGBA8 image into a standard Windows `.ico` container with embedded PNG payload(s).
+/// When `multi_size` is true, embeds standard icon sizes `[16, 32, 48, 64, 128, 256]` up to the source size.
+pub fn encode_ico_multi(src: image.Image, multi_size: bool) -> Vec<u8> fails { CoreError } {
+    if !multi_size {
+        let icon_img = if src.w > 256u32 || src.h > 256u32 {
+            let plan = compute_resize_plan(src.w, src.h, 256u32, 256u32, "contain")?
+            image.resample(src, plan.scale_w, plan.scale_h, .Lanczos) catch {
+                e => fail image_error_to_core(e)
+            }
+        } else {
+            image.Image { w: src.w, h: src.h, pixels: src.pixels.clone() }
+        }
+
+        let iw = icon_img.w
+        let ih = icon_img.h
+        let png_payload = image.png_encode(icon_img) catch {
             e => fail image_error_to_core(e)
         }
-    } else {
-        image.Image { w: src.w, h: src.h, pixels: src.pixels.clone() }
+
+        // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG payload
+        let buf = std.bytes.Bytes.with_capacity(22u64 + png_payload.len())
+        buf.push_u16_le(0u16) // reserved
+        buf.push_u16_le(1u16) // type = 1 (ICO)
+        buf.push_u16_le(1u16) // image count = 1
+        buf.push_byte(if iw >= 256u32 { 0u8 } else { iw.to_u8() })
+        buf.push_byte(if ih >= 256u32 { 0u8 } else { ih.to_u8() })
+        buf.push_byte(0u8) // color count
+        buf.push_byte(0u8) // reserved
+        buf.push_u16_le(1u16) // planes
+        buf.push_u16_le(32u16) // bpp
+        buf.push_u32_le(png_payload.len().to_u32()) // payload size
+        buf.push_u32_le(22u32) // payload offset
+        buf.push_bytes(png_payload.view_of())
+        return std.bytes.Bytes.into_vec(move buf)
     }
 
-    let iw = icon_img.w
-    let ih = icon_img.h
-    let png_payload = image.png_encode(icon_img) catch {
-        e => fail image_error_to_core(e)
+    let max_side = if src.w > src.h { src.w } else { src.h }
+    let candidates: Vec<u32> = [16u32, 32u32, 48u32, 64u32, 128u32, 256u32]
+    let sizes: Vec<u32> = []
+    for s in candidates {
+        if s <= max_side {
+            sizes.push(s)
+        }
+    }
+    if sizes.is_empty() {
+        let clamped = if max_side > 256u32 { 256u32 } else if max_side < 1u32 { 16u32 } else { max_side }
+        sizes.push(clamped)
     }
 
-    // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG payload
-    let buf = std.bytes.Bytes.with_capacity(22u64 + png_payload.len())
-    buf.push_u16_le(0u16) // reserved
-    buf.push_u16_le(1u16) // type = 1 (ICO)
-    buf.push_u16_le(1u16) // image count = 1
-    buf.push_byte(if iw >= 256u32 { 0u8 } else { iw.to_u8() })
-    buf.push_byte(if ih >= 256u32 { 0u8 } else { ih.to_u8() })
-    buf.push_byte(0u8) // color count
-    buf.push_byte(0u8) // reserved
-    buf.push_u16_le(1u16) // planes
-    buf.push_u16_le(32u16) // bpp
-    buf.push_u32_le(png_payload.len().to_u32()) // payload size
-    buf.push_u32_le(22u32) // payload offset
-    buf.push_bytes(png_payload.view_of())
+    let widths: Vec<u32> = []
+    let heights: Vec<u32> = []
+    let payloads: Vec<Vec<u8>> = []
+    let total_payload: u64 = 0u64
+
+    for s in sizes {
+        let plan = compute_resize_plan(src.w, src.h, s, s, "contain")?
+        let resized = if plan.scale_w != src.w || plan.scale_h != src.h {
+            image.resample(src, plan.scale_w, plan.scale_h, .Lanczos) catch {
+                e => fail image_error_to_core(e)
+            }
+        } else {
+            image.Image { w: src.w, h: src.h, pixels: src.pixels.clone() }
+        }
+        let rw = resized.w
+        let rh = resized.h
+        let encoded = image.png_encode(resized) catch {
+            e => fail image_error_to_core(e)
+        }
+        total_payload += encoded.len()
+        widths.push(rw)
+        heights.push(rh)
+        payloads.push(move encoded)
+    }
+
+    let count = payloads.len()
+    let header_len = 6u64 + count * 16u64
+    let buf = std.bytes.Bytes.with_capacity(header_len + total_payload)
+    buf.push_u16_le(0u16)
+    buf.push_u16_le(1u16)
+    buf.push_u16_le(count.to_u16())
+
+    let offset = header_len.to_u32()
+    for i in 0u64..count {
+        let iw = widths[i]
+        let ih = heights[i]
+        let plen = payloads[i].len().to_u32()
+        buf.push_byte(if iw >= 256u32 { 0u8 } else { iw.to_u8() })
+        buf.push_byte(if ih >= 256u32 { 0u8 } else { ih.to_u8() })
+        buf.push_byte(0u8)
+        buf.push_byte(0u8)
+        buf.push_u16_le(1u16)
+        buf.push_u16_le(32u16)
+        buf.push_u32_le(plen)
+        buf.push_u32_le(offset)
+        offset += plen
+    }
+    for i in 0u64..count {
+        buf.push_bytes(payloads[i].view_of())
+    }
     std.bytes.Bytes.into_vec(move buf)
 }
 
-/// Encodes an RGBA8 image into the requested output format.
-pub fn encode_image_bytes(
+/// Encodes an RGBA8 image into a single-entry Windows `.ico` container with embedded PNG payload.
+pub fn encode_ico(src: image.Image) -> Vec<u8> fails { CoreError } {
+    encode_ico_multi(src, false)?
+}
+
+/// Binary-searches JPEG quality in `[10..max_q]` to fit within `max_bytes`.
+/// Returns `(encoded_bytes, used_quality, hit_budget)`.
+pub fn encode_jpeg_within_budget(
+    img: image.Image,
+    bg_hex: str,
+    max_q: u32,
+    max_bytes: u64,
+) -> (Vec<u8>, u32, bool) fails { CoreError } {
+    let hi_q = if max_q < 10u32 {
+        10u32
+    } else if max_q > 100u32 {
+        100u32
+    } else {
+        max_q
+    }
+    let bg = parse_hex_rgb(if bg_hex.trim().is_empty() { "#ffffff" } else { bg_hex })?
+    let flat = image.flatten_rgba(img, bg) catch {
+        e => fail image_error_to_core(e)
+    }
+
+    let hi_bytes = image.jpeg_encode_420(flat, hi_q) catch {
+        e => fail image_error_to_core(e)
+    }
+    if max_bytes == 0u64 || hi_bytes.len() <= max_bytes {
+        return (move hi_bytes, hi_q, max_bytes > 0u64)
+    }
+
+    let lo: u32 = 10u32
+    let hi: u32 = hi_q - 1u32
+    let best_q: u32 = 10u32
+    let found_fit = false
+    let best_bytes: Vec<u8> = []
+
+    let min_bytes = image.jpeg_encode_420(flat, 10u32) catch {
+        e => fail image_error_to_core(e)
+    }
+    if min_bytes.len() > max_bytes {
+        return (move min_bytes, 10u32, false)
+    }
+    best_bytes = move min_bytes
+    best_q = 10u32
+    found_fit = true
+    lo = 11u32
+
+    let iter: u32 = 0u32
+    while lo <= hi && iter < 7u32 {
+        let mid = (lo + hi) / 2u32
+        let cand = image.jpeg_encode_420(flat, mid) catch {
+            e => fail image_error_to_core(e)
+        }
+        if cand.len() <= max_bytes {
+            best_bytes = move cand
+            best_q = mid
+            found_fit = true
+            lo = mid + 1u32
+        } else {
+            if mid <= 10u32 {
+                break
+            }
+            hi = mid - 1u32
+        }
+        iter += 1u32
+    }
+
+    (move best_bytes, best_q, found_fit)
+}
+
+/// Encodes an RGBA8 image into the requested output format with optional target byte budget and multi-size ICO.
+/// Returns `(bytes, canonical_format, used_quality, hit_budget)`.
+pub fn encode_image_bytes_ext(
     img: image.Image,
     format: str,
     quality: u32,
     bg_hex: str,
-) -> (Vec<u8>, str) fails { CoreError } {
+    max_bytes: u64,
+    multi_size_ico: bool,
+) -> (Vec<u8>, str, u32, bool) fails { CoreError } {
     let fmt = ascii_lower(format.trim())
     let clamped_q = if quality < 1u32 {
         1u32
@@ -315,9 +463,14 @@ pub fn encode_image_bytes(
         let out = image.png_encode(img) catch {
             e => fail image_error_to_core(e)
         }
-        return (move out, "png")
+        let hit = max_bytes > 0u64 && out.len() <= max_bytes
+        return (move out, "png", clamped_q, hit)
     }
     if fmt == "jpeg" || fmt == "jpg" {
+        if max_bytes > 0u64 {
+            let (out, used_q, hit) = encode_jpeg_within_budget(img, bg_hex, clamped_q, max_bytes)?
+            return (move out, "jpeg", used_q, hit)
+        }
         let bg = parse_hex_rgb(if bg_hex.trim().is_empty() { "#ffffff" } else { bg_hex })?
         let flat = image.flatten_rgba(img, bg) catch {
             e => fail image_error_to_core(e)
@@ -325,37 +478,53 @@ pub fn encode_image_bytes(
         let out = image.jpeg_encode_420(flat, clamped_q) catch {
             e => fail image_error_to_core(e)
         }
-        return (move out, "jpeg")
+        return (move out, "jpeg", clamped_q, false)
     }
     if fmt == "webp" {
         let out = image.webp_encode(img) catch {
             e => fail image_error_to_core(e)
         }
-        return (move out, "webp")
+        let hit = max_bytes > 0u64 && out.len() <= max_bytes
+        return (move out, "webp", clamped_q, hit)
     }
     if fmt == "bmp" {
         let out = image.bmp_encode(img) catch {
             e => fail image_error_to_core(e)
         }
-        return (move out, "bmp")
+        let hit = max_bytes > 0u64 && out.len() <= max_bytes
+        return (move out, "bmp", clamped_q, hit)
     }
     if fmt == "gif" {
         let out = image.gif_encode(img) catch {
             e => fail image_error_to_core(e)
         }
-        return (move out, "gif")
+        let hit = max_bytes > 0u64 && out.len() <= max_bytes
+        return (move out, "gif", clamped_q, hit)
     }
     if fmt == "qoi" {
         let out = image.qoi_encode(img) catch {
             e => fail image_error_to_core(e)
         }
-        return (move out, "qoi")
+        let hit = max_bytes > 0u64 && out.len() <= max_bytes
+        return (move out, "qoi", clamped_q, hit)
     }
     if fmt == "ico" {
-        let out = encode_ico(img)?
-        return (move out, "ico")
+        let out = encode_ico_multi(img, multi_size_ico)?
+        let hit = max_bytes > 0u64 && out.len() <= max_bytes
+        return (move out, "ico", clamped_q, hit)
     }
     fail CoreError.InvalidArgument { message: "unsupported output format: ${format}" }
+}
+
+/// Encodes an RGBA8 image into the requested output format.
+pub fn encode_image_bytes(
+    img: image.Image,
+    format: str,
+    quality: u32,
+    bg_hex: str,
+) -> (Vec<u8>, str) fails { CoreError } {
+    let (out, fmt, _q, _hit) = encode_image_bytes_ext(img, format, quality, bg_hex, 0u64, false)?
+    (move out, fmt)
 }
 
 /// Inspects encoded image header metadata without full raster decode.
@@ -405,7 +574,14 @@ pub fn compress_image_bytes(
 
     let out_w = final_img.w
     let out_h = final_img.h
-    let (out_bytes, canon_fmt) = encode_image_bytes(final_img, opts.format, opts.quality, opts.bg_hex)?
+    let (out_bytes, canon_fmt, used_quality, hit_budget) = encode_image_bytes_ext(
+        final_img,
+        opts.format,
+        opts.quality,
+        opts.bg_hex,
+        opts.max_bytes,
+        opts.multi_size_ico,
+    )?
     let out_len = out_bytes.len()
     let elapsed_ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0
 
@@ -418,6 +594,8 @@ pub fn compress_image_bytes(
         out_bytes: out_len,
         format: canon_fmt,
         elapsed_ms,
+        used_quality,
+        hit_budget,
     }
     (move out_bytes, result)
 }

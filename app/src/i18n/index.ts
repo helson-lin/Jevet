@@ -93,11 +93,61 @@ const DICT = {
   width: ["宽度", "Width", "幅"],
   height: ["高度", "Height", "高さ"],
   lock: ["锁定宽高比", "Lock aspect", "縦横比固定"],
+  unlock: ["解除宽高比锁定", "Unlock aspect", "縦横比の固定を解除"],
+  lockTip: ["已锁定宽高比 · 点击解锁", "Aspect locked · Click to unlock", "縦横比固定中 · クリックで解除"],
+  unlockTip: ["自由比例 · 点击锁定", "Free aspect · Click to lock", "自由比率 · クリックで固定"],
+  resizeMode: ["尺寸单位", "Resize unit", "サイズ単位"],
+  resizeModePx: ["按像素调整", "Pixels", "ピクセル"],
+  resizeModePct: ["按百分比缩放", "Percent", "パーセント"],
+  scalePercent: ["缩放比例", "Scale percentage", "拡大・縮小率"],
+  resizeFit: ["缩放方式", "Fit mode", "フィット方法"],
+  fitFill: ["拉伸填充", "Stretch", "引き伸ばし"],
+  fitCover: ["裁剪填充", "Crop to fit", "切り抜き"],
+  fitContain: ["适应框内", "Fit inside", "枠内に収める"],
+  fitFillShort: ["拉伸", "Stretch", "伸縮"],
+  fitCoverShort: ["裁剪", "Crop", "切抜"],
+  fitContainShort: ["适应", "Fit", "収める"],
+  fitFillDesc: [
+    "按目标宽高精确拉伸",
+    "Stretch to exact dimensions",
+    "指定サイズに引き伸ばす",
+  ],
+  fitCoverDesc: [
+    "保持比例，居中裁剪填满",
+    "Keep aspect, center-crop to fill",
+    "比率を保ち中央で切り抜く",
+  ],
+  fitContainDesc: [
+    "保持比例，完整容纳于框内",
+    "Keep aspect, fit within bounds",
+    "比率を保ち枠内に収める",
+  ],
+  presets: ["预设", "Presets", "プリセット"],
+  presetsTip: ["常用尺寸与画幅预设", "Common size & frame presets", "定番サイズと画角プリセット"],
+  presetOriginal: ["还原原尺寸", "Original size", "元のサイズに戻す"],
+  presetGroupMaxEdge: ["最长边限制 · 不放大", "Max edge · No upscale", "長辺上限・拡大しない"],
+  presetGroupFrames: ["常用画幅 · 裁剪", "Social frames · Crop", "定番画角・切り抜き"],
+  presetGroupScale: ["按比例缩放", "Scale", "倍率"],
+  resetSize: ["还原原尺寸", "Reset size", "元のサイズに戻す"],
+  swapDims: ["互换宽高", "Swap width & height", "幅と高さを入替"],
+  noUpscale: ["不放大", "No upscale", "拡大しない"],
+  noUpscaleTip: ["小图保持原尺寸不放大", "Keep smaller images at original size", "小さい画像は原寸のまま維持"],
+  formatOriginal: ["原格式", "Original", "元の形式"],
+  formatOriginalSub: [
+    "透明图保 PNG，照片保 JPEG",
+    "Preserves PNG alpha & JPEG format",
+    "透過 PNG や JPEG を維持",
+  ],
+  upscaleTag: ["放大", "Upscale", "拡大"],
+  keptTag: ["未放大", "Original", "原寸維持"],
+  clampedTag: ["已限幅", "Clamped", "上限補正"],
+  limitInline: ["上限 16,384 px", "Max 16,384 px", "上限 16,384 px"],
   limit: ["最长边限制为 16,384 px", "Max dimension is 16,384 px", "長辺の上限は 16,384 px です"],
 
   // Export bar & dialog
   format: ["导出格式", "Format", "出力形式"],
   export: ["导出图片", "Export", "書き出す"],
+  exportShort: ["导出", "Export", "書き出し"],
   single: ["导出此图", "Export image", "この画像を書き出す"],
   all: ["导出全部", "Export all", "すべて書き出す"],
   one: ["导出当前图片", "Export this image", "この画像を書き出す"],
@@ -110,6 +160,97 @@ const DICT = {
   exportDone: ["导出完成", "Export complete", "書き出しが完了しました"],
   exportPartial: ["部分导出失败", "Completed with errors", "一部エラーで完了しました"],
   countUnit: ["张图片", "images", "枚"],
+  revealInFolder: ["在文件夹中显示", "Reveal in Folder", "フォルダで表示"],
+  retryFailed: ["重试失败", "Retry failed", "失敗を再試行"],
+
+  // Workbench, Inspector & Clipboard
+  inspector: ["参数面板", "Inspector", "インスペクター"],
+  toggleInspector: ["切换参数面板", "Toggle inspector", "インスペクター切替"],
+  collapseInspector: ["收起参数面板", "Collapse inspector", "パネルを閉じる"],
+  pasteImage: ["从剪贴板粘贴", "Paste image", "クリップボードから貼付"],
+  copyResult: ["复制结果图片", "Copy result image", "結果をコピー"],
+  exportMask: ["导出 Alpha 遮罩", "Export Alpha mask", "アルファマスクを書き出し"],
+  copiedImage: ["已复制透明结果到剪贴板", "Copied result image to clipboard", "結果をクリップボードにコピーしました"],
+  clipboardEmpty: ["剪贴板中未检测到图片", "No image found in clipboard", "クリップボードに画像がありません"],
+  pasteKey: ["粘贴剪贴板图片", "Paste clipboard image", "クリップボードから貼付"],
+  copyKey: ["复制当前结果", "Copy current result", "現在の結果をコピー"],
+
+  // Recipes (Presets)
+  recipes: ["预设配方", "Recipes", "プリセットレシピ"],
+  recipeActive: ["配方已应用", "Recipe active", "レシピ適用中"],
+  recipeApplied: ["已应用配方", "Applied recipe", "レシピを適用しました"],
+  recipeCleared: ["已退出配方模式", "Exited recipe", "レシピを解除しました"],
+  saveRecipe: ["保存当前为配方", "Save current as recipe", "現在の設定を保存"],
+  recipeSaved: ["已保存自定义配方", "Saved custom recipe", "カスタムレシピを保存しました"],
+  recipeTaobaoName: ["淘宝 / 天猫 800 白底", "Taobao / Tmall 800 White", "EC 800×800 白背景"],
+  recipeTaobaoSub: ["800×800 · #FFF · 85% 居中 · 阴影 · ≤500K", "800×800 · #FFF · 85% · Shadow · ≤500KB", "800×800 · 白 · 85% · 影 · ≤500KB"],
+  recipeAmazonName: ["Amazon 2000 旗舰白底", "Amazon 2000 Studio White", "Amazon 2000 白背景"],
+  recipeAmazonSub: ["2000×2000 · #FFF · 85% 居中 · Q92", "2000×2000 · #FFF · 85% · JPEG Q92", "2000×2000 · 白 · 85% · JPEG Q92"],
+  recipeVerticalName: ["小红书 / 抖音 3:4 竖版", "Social 3:4 Vertical", "SNS 3:4 縦長"],
+  recipeVerticalSub: ["1200×1600 · #F7F7F7 · 置底 · 阴影", "1200×1600 · #F7F7F7 · Bottom · Shadow", "1200×1600 · #F7F7F7 · 下揃え · 影"],
+  recipeStickerName: ["透明贴纸 / SKU 素材", "Transparent Sticker / SKU", "透過ステッカー素材"],
+  recipeStickerSub: ["去白边 Trim · 透明 PNG · 4px 描边", "Trim · Transparent PNG · 4px Stroke", "余白トリム · 透過 PNG · 4px 枠線"],
+  recipeWebOptName: ["Web 极致压缩", "Web Fast Delivery", "Web 向け軽量圧縮"],
+  recipeWebOptSub: ["WebP 有损 · Q82 · ≤200KB", "Lossy WebP · Q82 · ≤200KB", "非可逆 WebP · Q82 · ≤200KB"],
+  recipeBudget500Name: ["平台限容 ≤500KB", "Platform Budget ≤500KB", "容量制限 ≤500KB"],
+  recipeBudget500Sub: ["JPEG · 自动二分调质至 500KB 内", "JPEG · Auto-fit within 500KB", "JPEG · 500KB 以内に自動調整"],
+
+  // Cutout Inspector sections
+  sectionModelBg: ["模型与背景", "Model & Background", "モデルと背景"],
+  sectionEdge: ["边缘精修", "Edge Refinement", "エッジ補正"],
+  sectionFraming: ["智能构图与白边", "Smart Framing & Trim", "構図・余白トリム"],
+  sectionEffects: ["阴影与描边", "Shadow & Stroke", "影と枠線"],
+  decontaminate: ["去色溢", "Decontaminate", "色かぶり除去"],
+  edgeShift: ["收缩 / 扩展", "Shrink / Expand", "収縮 / 拡張"],
+  edgeFeather: ["边缘羽化", "Feather", "ぼかし"],
+  alphaMask: ["Alpha 遮罩视图", "Alpha mask view", "アルファマスク表示"],
+  alphaMaskSub: ["黑白预览透明通道细节", "Inspect grayscale matte", "グレースケールで透過確認"],
+  trimMargins: ["自动裁除透明白边 (Trim)", "Auto-trim margins", "透明余白を自動トリム"],
+  canvasPreset: ["电商标准画布", "Standard canvas", "標準キャンバス"],
+  canvasOriginal: ["保持原画布", "Original canvas", "元サイズ維持"],
+  fillRatio: ["主体占比", "Subject fill", "被写体比率"],
+  alignMode: ["主体对齐", "Alignment", "配置"],
+  alignCenter: ["视觉居中", "Center", "中央"],
+  alignBottom: ["贴底摆放", "Bottom", "下揃え"],
+  safeGuide: ["85% 安全框参考线", "85% safe guide", "85% セーフガイド"],
+  contactShadow: ["真实接触阴影", "Contact shadow", "接地シャドウ"],
+  shadowStrength: ["阴影强度", "Shadow opacity", "影の濃さ"],
+  outerStroke: ["贴纸外描边", "Outer stroke", "外側ストローク"],
+  strokeWidth: ["描边宽度", "Stroke width", "枠線の太さ"],
+  strokeColor: ["描边颜色", "Stroke color", "枠線の色"],
+  customHex: ["自定义色值", "Custom HEX", "カスタム色"],
+
+  // Compress Inspector sections
+  sectionSizeMeter: ["体积预估", "Size Estimator", "サイズ予測"],
+  sectionQuality: ["压缩策略", "Compression", "圧縮方式"],
+  sectionFormatOpts: ["格式选项", "Format Options", "形式オプション"],
+  compressModeQuality: ["按质量", "Quality", "画質指定"],
+  compressModeBudget: ["目标体积", "Target size", "目標サイズ"],
+  targetBudget: ["目标上限", "Max file size", "上限サイズ"],
+  budgetFit: ["已满足目标体积", "Within target size", "目標サイズ達成"],
+  budgetWarn: ["已降至最低画质仍超限", "Exceeds target at min quality", "最低画質でも上限超過"],
+  pngQuantize: ["PNG 256 色有损量化", "PNG lossy palette", "PNG 256色減色圧縮"],
+  pngQuantizeSub: ["TinyPNG 同类算法，体积直降 60%+", "TinyPNG-style 60%+ smaller", "透過を保ち約60%軽量化"],
+  webpLossy: ["WebP 有损压缩", "Lossy WebP", "非可逆 WebP"],
+  webpLossySub: ["按质量/目标体积高效压缩并保留透明", "Smaller with alpha preserved", "透過維持のまま高圧縮"],
+  flattenBg: ["透明铺底色", "Alpha matte", "透過の背景色"],
+  compressedLabel: ["压缩后", "Compressed", "圧縮後"],
+  computingPreview: ["计算预估中…", "Estimating…", "計算中…"],
+  multiSizeIco: ["多尺寸 ICO 图标集", "Multi-size ICO bundle", "マルチサイズ ICO"],
+  multiSizeIcoSub: ["自动打包 16–256px 全套分辨率", "Embeds 16–256px PNG icons", "16–256px を一括格納"],
+  sectionDimensions: ["目标尺寸", "Dimensions", "サイズ"],
+  sectionOptions: ["适配与选项", "Fit & Options", "フィットと設定"],
+
+  // Export Delivery Options
+  deliveryOptions: ["高级交付设置", "Delivery Options", "書き出し詳細設定"],
+  namingTemplate: ["命名模板", "Naming template", "ファイル名テンプレート"],
+  conflictPolicy: ["同名文件处理", "If file exists", "同名ファイルの処理"],
+  conflictIncrement: ["自动编号 (1)", "Auto number", "連番を付与"],
+  conflictOverwrite: ["直接覆盖", "Overwrite", "上書き"],
+  conflictSkip: ["跳过已存在", "Skip existing", "スキップ"],
+  overwriteWarn: ["注意：同名目标文件将被直接覆盖", "Warning: existing files will be overwritten", "注意：既存ファイルが上書きされます"],
+  useOrigDir: ["导出到原图所在目录", "Save alongside original", "元画像と同じフォルダに保存"],
+  coExportMask: ["同时导出独立 Alpha 遮罩图", "Also export Alpha mask PNG", "アルファマスク PNG も同時に書き出す"],
 
   // Settings modal tabs & general
   tabGeneral: ["通用", "General", "一般"],
@@ -134,6 +275,13 @@ const DICT = {
   backSettings: ["返回设置", "Back to Settings", "設定に戻る"],
   version: ["版本", "Version", "バージョン"],
   githubRepo: ["GitHub 仓库", "GitHub Repository", "GitHub リポジトリ"],
+  checkUpdates: ["检查更新", "Check for Updates", "アップデートを確認"],
+  checkingUpdates: ["正在检查…", "Checking…", "確認中…"],
+  updatesDevNotice: [
+    "仅打包后的正式版本支持在线更新",
+    "Online updates are available in packaged releases",
+    "オンライン更新はパッケージ版で利用できます",
+  ],
 
   // Settings -> AI Models
   dlConfig: ["模型下载配置", "Model Download", "モデルダウンロード設定"],
@@ -373,4 +521,21 @@ export function formatCount(n: number): string {
   if (loc === "en") return `${n} ${n === 1 ? "image" : "images"}`;
   if (loc === "ja") return `${n}${t("countUnit")}`;
   return `${n} ${t("countUnit")}`;
+}
+
+export function formatResizeAxisSummary(axis: "w" | "h" | "max", value: number): string {
+  const loc = locale();
+  if (axis === "max") {
+    if (loc === "en") return `Max edge ≤ ${value} px`;
+    if (loc === "ja") return `長辺 ≤ ${value} px`;
+    return `最长边 ≤ ${value} px`;
+  }
+  if (axis === "w") {
+    if (loc === "en") return `Width ${value} px · Locked`;
+    if (loc === "ja") return `幅 ${value} px · 比率固定`;
+    return `按宽 ${value} px 等比`;
+  }
+  if (loc === "en") return `Height ${value} px · Locked`;
+  if (loc === "ja") return `高さ ${value} px · 比率固定`;
+  return `按高 ${value} px 等比`;
 }

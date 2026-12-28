@@ -1,33 +1,43 @@
-import { keymap, mount, platform, Text, View } from "nsh";
+import { keymap, mount, platform, signal, Text, View } from "nsh";
 import { Button as BaseButton, MenuButton, Scrollbar } from "nsh/base";
 import { FileDialog, isAvailable as desktopAvailable, titleBar, Window } from "nsh/desktop";
+import { DockedInspector } from "./src/components/DockedInspector";
 import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { SecondaryDialogs } from "./src/components/SecondaryDialogs";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
 import { Stage } from "./src/components/Stage";
-import { StudioDock } from "./src/components/StudioDock";
 import { headingTracking, t } from "./src/i18n";
 import {
   activeTool,
   addFiles,
   bootstrapStore,
+  checkAppUpdates,
   clearQueue,
+  copyCurrentResultToClipboard,
   currentItem,
   dismissToast,
+  drawerOpen,
   edgeEditorOpen,
+  exportBusy,
+  exportCurrentAlphaMask,
   exportDialogBatch,
   exportDialogOpen,
   focusMode,
+  holdOriginal,
+  inspectorOpen,
+  middleEllipsis,
   onboardingOpen,
   openOnboarding,
   openSecondaryModal,
   openSettingsModal,
+  pasteFromClipboard,
   type PreviewMode,
   previewMode,
   queue,
   resetCurrentTool,
+  saveCustomRecipe,
   secondaryDialog,
   selectOffset,
   settingsOpen,
@@ -36,7 +46,7 @@ import {
   toastNotice,
   undoQueueChange,
 } from "./src/store/appStore";
-import { Button, easeLayout, Icon, motion, SegmentedTabs } from "./src/ui";
+import { Button, easeLayout, Icon, motion, SegmentedTabs, Spinner, tip } from "./src/ui";
 
 let bootstrapped = false;
 let keymapBound = false;
@@ -68,6 +78,10 @@ async function pickImagesFromDialog(): Promise<void> {
   if (files.length > 0) {
     await addFiles(files);
   }
+}
+
+function isModalOpen(): boolean {
+  return settingsOpen() || exportDialogOpen() || onboardingOpen() || secondaryDialog() !== null;
 }
 
 function ensureBootstrapped(): void {
@@ -103,10 +117,10 @@ function ensureBootstrapped(): void {
     keymapBound = true;
     try {
       keymap.bind("mod+o", () => {
-        void pickImagesFromDialog();
+        if (!isModalOpen()) void pickImagesFromDialog();
       });
       keymap.bind("mod+e", () => {
-        if (currentItem() && !settingsOpen() && !secondaryDialog()) {
+        if (currentItem() && !isModalOpen()) {
           exportDialogBatch.set(false);
           exportDialogOpen.set(true);
         }
@@ -115,25 +129,59 @@ function ensureBootstrapped(): void {
         openSettingsModal("general");
       });
       keymap.bind(
+        "mod+v",
+        () => {
+          if (!isModalOpen()) void pasteFromClipboard();
+        },
+        { when: "notEditing" },
+      );
+      keymap.bind(
+        "mod+c",
+        () => {
+          if (currentItem() && !isModalOpen()) void copyCurrentResultToClipboard();
+        },
+        { when: "notEditing" },
+      );
+      keymap.bind(
+        "i",
+        () => {
+          if (currentItem() && !isModalOpen()) {
+            easeLayout(180);
+            inspectorOpen.set(!inspectorOpen());
+          }
+        },
+        { when: "notEditing" },
+      );
+      keymap.bind(
+        "space",
+        () => {
+          if (currentItem() && !isModalOpen()) {
+            holdOriginal.set(!holdOriginal());
+          }
+        },
+        { when: "notEditing" },
+      );
+      keymap.bind(
         "up",
         () => {
-          if (!settingsOpen() && !exportDialogOpen() && !secondaryDialog()) {
-            selectOffset(-1);
-          }
+          if (!isModalOpen()) selectOffset(-1);
         },
         { when: "notEditing" },
       );
       keymap.bind(
         "down",
         () => {
-          if (!settingsOpen() && !exportDialogOpen() && !secondaryDialog()) {
-            selectOffset(1);
-          }
+          if (!isModalOpen()) selectOffset(1);
         },
         { when: "notEditing" },
       );
       keymap.bind("escape", () => {
-        if (focusMode()) {
+        if (holdOriginal()) {
+          holdOriginal.set(false);
+        } else if (drawerOpen()) {
+          easeLayout(180);
+          drawerOpen.set(false);
+        } else if (focusMode()) {
           easeLayout(200);
           focusMode.set(false);
         } else if (edgeEditorOpen()) {
@@ -149,93 +197,147 @@ function ensureBootstrapped(): void {
 export function App() {
   ensureBootstrapped();
 
+  const windowWidth = signal(1160);
   const cur = () => currentItem();
-  const hasModal = () =>
-    settingsOpen() || exportDialogOpen() || onboardingOpen() || secondaryDialog() !== null;
+  const hasModal = () => isModalOpen();
 
-  const leftControlsInset = () => {
-    if (sidebarOpen() && !focusMode()) return 0;
-    const left = desktopAvailable ? titleBar().left : 0;
-    if (left > 0) return Math.max(0, left - 14);
-    return platform.os === "macos" ? 64 : 0;
+  // Compact mode (<1040pt): when both Stage + Right Inspector are active (non-empty queue),
+  // Left Sidebar automatically switches to an overlay drawer so Stage never squeezes below ~620pt.
+  const isCompact = () => windowWidth() < 1040;
+  const showInspector = () => !!cur() && inspectorOpen() && !focusMode();
+  const useCompactDrawer = () => isCompact() && showInspector();
+  const showInlineSidebar = () => sidebarOpen() && !focusMode() && !useCompactDrawer();
+
+  const toggleLeftSidebar = () => {
+    easeLayout(180);
+    if (useCompactDrawer()) {
+      drawerOpen.set(!drawerOpen());
+    } else {
+      sidebarOpen.set(!sidebarOpen());
+    }
   };
-  // Three 46pt buttons until Windows reports its caption area. Count the
-  // workspace's 8pt outer padding toward the 12pt gap next to those controls,
-  // keeping at least 16pt header inset (24pt total) on platforms without right controls.
+
+  // macOS traffic-light clearance in Unified Top Bar left track
+  const leftControlsInset = () => {
+    const left = desktopAvailable ? titleBar().left : 0;
+    if (left > 0) return Math.max(0, left - 4);
+    return platform.os === "macos" ? 74 : 0;
+  };
+
+  // Windows caption button clearance in Unified Top Bar right track
   const rightControlsInset = () => {
     const right = desktopAvailable ? titleBar().right : 0;
     const controls = right || (platform.os === "windows" ? 3 * 46 : 0);
-    return Math.max(16, controls + 12 - 8);
+    return Math.max(12, controls + 12);
+  };
+
+  // Show compare SegmentedTabs for both Cutout and Compress when an image is loaded
+  const showCompareTabs = () =>
+    !!cur() && (activeTool() === "cut" || activeTool() === "compress");
+
+  // Persistent Header Export CTA whenever the Right Inspector is collapsed or in Focus Mode
+  const showHeaderExport = () => !!cur() && (!inspectorOpen() || focusMode());
+
+  const openExport = (batchMode: boolean) => {
+    exportDialogBatch.set(batchMode);
+    exportDialogOpen.set(true);
   };
 
   return (
-    <View class="flex-1 flex-row bg-background relative">
-      {/* Left Inset Sidebar */}
-      <If when={sidebarOpen() && !focusMode()}>
-        <Sidebar onPickFiles={() => void pickImagesFromDialog()} />
-      </If>
-
-      {/* Main Studio Workspace */}
-      <View class="flex-1 min-w-0 px-2 relative">
-        {/* Top Workspace Header */}
+    <View
+      onLayout={({ bounds }) => {
+        if (bounds.size.width > 0) windowWidth.set(bounds.size.width);
+      }}
+      class="flex-1 bg-background relative"
+    >
+      {/* Unified Full-Width Top Bar (52px macOS / 56px Windows to match caption buttons, synced with equal-height 3-column body) */}
+      <View
+        testID="unified-topbar"
+        desktop={{ windowDrag: true }}
+        class={`${platform.os === "windows" ? "h-14" : "h-13"} flex-row items-center gap-2 pl-2 shrink-0`}
+        style={{ paddingRight: rightControlsInset() }}
+      >
+        {/* Track 1: Brand + Sidebar Toggle (synced to 208px when sidebar is inline) */}
         <View
-          desktop={{ windowDrag: true }}
-          class="h-14 flex-row items-center gap-3 pl-4"
-          style={{ paddingRight: rightControlsInset() }}
+          class="h-full flex-row items-center justify-between shrink-0"
+          style={
+            showInlineSidebar()
+              ? { width: 208, paddingLeft: leftControlsInset() }
+              : { paddingLeft: leftControlsInset() }
+          }
         >
-          {/* Left: Sidebar reopen button (with macOS traffic-light clearance when sidebar collapsed) + Title & metadata */}
-          <View
-            class="w-36 grow shrink min-w-0 flex-row items-center gap-2.5"
-            style={{ paddingLeft: leftControlsInset() }}
+          <If
+            when={platform.os === "macos"}
+            else={
+              <View class="flex-row items-center gap-2 pl-1">
+                <BaseButton
+                  accessibilityLabel={t("sidebar")}
+                  onPress={toggleLeftSidebar}
+                  class={`size-7.5 items-center justify-center rounded-(--radius) hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade}`}
+                >
+                  <Icon name="panel-left" size={15.5} tone="muted" />
+                </BaseButton>
+                <View class="flex-row items-center gap-1.5">
+                  <Icon name="logo" size={22} tone="raw" />
+                  <Text class="text-[15px] font-bold tracking-tight text-foreground whitespace-nowrap">
+                    Foldjay
+                  </Text>
+                </View>
+              </View>
+            }
           >
-            <If when={!sidebarOpen() && !focusMode()}>
-              <BaseButton
-                accessibilityLabel={t("sidebar")}
-                onPress={() => {
-                  easeLayout(200);
-                  sidebarOpen.set(true);
-                }}
-                class={`size-7 items-center justify-center rounded-(--radius) hover:bg-secondary/70 ${motion.colorFade}`}
-              >
-                <Icon name="panel-left" size={16} tone="muted" />
-              </BaseButton>
-            </If>
-            <View class="flex-1 min-w-0 justify-center gap-0.5">
-              <Text
-                testID="header-title"
-                role="header"
-                class={`truncate text-base font-semibold text-foreground ${headingTracking()}`}
-              >
-                {t(activeTool())}
+            <View class="flex-row items-center gap-1.5 min-w-0">
+              <Icon name="logo" size={22} tone="raw" />
+              <Text class="text-[15px] font-bold tracking-tight text-foreground whitespace-nowrap">
+                Foldjay
               </Text>
-              <If when={cur()}>
-                {(item) => {
-                  const dims = () => {
-                    const sz = sizeForItem(item());
-                    return `${sz.w} × ${sz.h} px`;
-                  };
-                  return (
-                    <View class="h-4.5 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
-                      <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
-                        {item().fileName}
-                      </Text>
-                      <Text class="text-xs text-muted-foreground">·</Text>
-                      <Text
-                        class="text-xs text-muted-foreground whitespace-nowrap"
-                        style={{ fontVariant: ["tabular-nums"] }}
-                      >
-                        {dims()}
-                      </Text>
-                    </View>
-                  );
-                }}
-              </If>
             </View>
+            <BaseButton
+              accessibilityLabel={t("sidebar")}
+              onPress={toggleLeftSidebar}
+              class={`size-7.5 items-center justify-center rounded-(--radius) hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade}`}
+            >
+              <Icon name="panel-left" size={15.5} tone="muted" />
+            </BaseButton>
+          </If>
+        </View>
+
+        {/* Track 2: Stage-Aligned Center Track (Title+Dims left · Optically Centered Compare Tabs) */}
+        <View class="flex-1 min-w-0 h-full flex-row items-center gap-2 px-1">
+          <View class="flex-1 min-w-0 justify-center gap-0.5">
+            <Text
+              testID="header-title"
+              role="header"
+              class={`truncate text-sm font-semibold text-foreground ${headingTracking()}`}
+            >
+              {t(activeTool())}
+            </Text>
+            <If when={cur()}>
+              {(item) => {
+                const dims = () => {
+                  const sz = sizeForItem(item());
+                  return `${sz.w} × ${sz.h} px`;
+                };
+                return (
+                  <View class="h-4 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
+                    <Text class="min-w-0 shrink truncate text-[11px] text-muted-foreground">
+                      {middleEllipsis(item().fileName, 22)}
+                    </Text>
+                    <Text class="text-[11px] text-muted-foreground">·</Text>
+                    <Text
+                      class="text-[11px] text-muted-foreground whitespace-nowrap"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {dims()}
+                    </Text>
+                  </View>
+                );
+              }}
+            </If>
           </View>
 
-          {/* Center: Reserved w-52 slot so left/right header zones never resize across tools */}
-          <View class="w-52 shrink-0 items-center justify-center">
-            <If when={activeTool() === "cut" && cur()}>
+          <If when={showCompareTabs()}>
+            <View class="w-46 shrink-0 items-center justify-center">
               <SegmentedTabs<PreviewMode>
                 label={t("compare")}
                 value={previewMode()}
@@ -245,85 +347,184 @@ export function App() {
                   { value: "compare", label: t("compare") },
                   { value: "result", label: t("result") },
                 ]}
-                class="w-52"
+                class="w-46"
               />
-            </If>
-          </View>
-
-          {/* Keep both actions at their natural width, even with longer translations. */}
-          <View class="min-w-36 grow shrink-0 flex-row items-center justify-end gap-1.5">
-            <If when={cur()}>
-              <Button
-                testID="header-add"
-                label={t("add")}
-                variant="secondary"
-                icon="plus"
-                onPress={() => void pickImagesFromDialog()}
-                class="h-8.5 px-3"
-              />
-              <MenuButton
-                accessibilityLabel={t("more")}
-                items={[
-                  { id: "reset", label: t("resetTool") },
-                  { id: "shortcut", label: t("shortcut") },
-                  { id: "logs", label: t("logs") },
-                  { id: "guide", label: t("welcomeGuide") },
-                  { id: "clear", label: t("clear"), destructive: true },
-                ]}
-                onSelect={({ id }) => {
-                  if (id === "reset") resetCurrentTool();
-                  else if (id === "shortcut") openSecondaryModal("shortcuts", false);
-                  else if (id === "logs") openSecondaryModal("logs", false);
-                  else if (id === "guide") openOnboarding();
-                  else if (id === "clear") clearQueue();
-                }}
-                class={`size-8.5 items-center justify-center rounded-(--radius) hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade}`}
-              >
-                <Icon name="more" size={16} tone="muted" />
-              </MenuButton>
-            </If>
-          </View>
+            </View>
+          </If>
         </View>
 
-        {/* Center Image Canvas */}
-        <Stage onPickFiles={() => void pickImagesFromDialog()} />
+        {/* Track 3: Right Actions (Persistent Header Export when Inspector collapsed, Add, Inspector Toggle, More) */}
+        <View class="shrink-0 flex-row items-center justify-end gap-1.5">
+          <If when={showHeaderExport()}>
+            <View
+              testID="header-export-cta"
+              class="h-8 flex-row items-center overflow-hidden rounded-[8px] bg-primary shadow-xs"
+            >
+              <BaseButton
+                disabled={exportBusy()}
+                accessibilityLabel={t("export")}
+                onPress={() => openExport(false)}
+                class={`relative h-8 flex-row items-center gap-1.5 px-3 hover:opacity-90 disabled:opacity-50 ${motion.colorFade}`}
+              >
+                <If when={!exportBusy()} else={<Spinner size={12} tone="primary-foreground" />}>
+                  <Icon name="export" size={13} tone="primary-foreground" />
+                </If>
+                <Text class="text-xs font-semibold text-primary-foreground whitespace-nowrap">
+                  {t("exportShort")}
+                </Text>
+              </BaseButton>
+              <View class="h-4 w-px bg-primary-foreground/20" />
+              <MenuButton
+                disabled={exportBusy()}
+                accessibilityLabel={t("exportOptions")}
+                items={[
+                  { id: "one", label: t("one") },
+                  ...(queue().length > 1
+                    ? [{ id: "all", label: `${t("all")} (${queue().length})` }]
+                    : []),
+                  { id: "copy", label: t("copyResult") },
+                  ...(activeTool() === "cut" ? [{ id: "mask", label: t("exportMask") }] : []),
+                ]}
+                onSelect={({ id }) => {
+                  if (id === "one") openExport(false);
+                  else if (id === "all") openExport(true);
+                  else if (id === "copy") void copyCurrentResultToClipboard();
+                  else if (id === "mask") void exportCurrentAlphaMask();
+                }}
+                class="h-8 w-7 items-center justify-center hover:opacity-90"
+              >
+                <Icon name="chevron-down" size={12} tone="primary-foreground" />
+              </MenuButton>
+            </View>
+          </If>
 
-        {/* Unified Single-Row Studio Dock (hidden in focus mode or empty queue; h-2 aligns Stage bottom with Sidebar m-2) */}
-        <If when={cur() && !focusMode()} else={<View class="h-2" />}>
-          <StudioDock />
+          <If when={cur()}>
+            <BaseButton
+              testID="inspector-toggle"
+              tooltip={tip(t("toggleInspector"), "bottom")}
+              accessibilityLabel={t("toggleInspector")}
+              accessibilityState={{ pressed: inspectorOpen() }}
+              onPress={() => {
+                easeLayout(180);
+                if (focusMode()) focusMode.set(false);
+                inspectorOpen.set(!inspectorOpen());
+              }}
+              class={`size-8 items-center justify-center rounded-(--radius) border focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade} ${
+                inspectorOpen() && !focusMode()
+                  ? "border-border bg-secondary/90"
+                  : "border-transparent hover:bg-secondary/80"
+              }`}
+            >
+              <Icon
+                name="panel-right"
+                size={15.5}
+                tone={inspectorOpen() && !focusMode() ? "foreground" : "muted"}
+              />
+            </BaseButton>
+            <MenuButton
+              accessibilityLabel={t("more")}
+              items={[
+                { id: "copy", label: t("copyResult") },
+                { id: "paste", label: t("pasteImage") },
+                { id: "saveRecipe", label: t("saveRecipe") },
+                { id: "reset", label: t("resetTool") },
+                { id: "update", label: t("checkUpdates") },
+                { id: "shortcut", label: t("shortcut") },
+                { id: "logs", label: t("logs") },
+                { id: "guide", label: t("welcomeGuide") },
+                { id: "clear", label: t("clear"), destructive: true },
+              ]}
+              onSelect={({ id }) => {
+                if (id === "copy") void copyCurrentResultToClipboard();
+                else if (id === "paste") void pasteFromClipboard();
+                else if (id === "saveRecipe") void saveCustomRecipe();
+                else if (id === "reset") resetCurrentTool();
+                else if (id === "update") void checkAppUpdates(false);
+                else if (id === "shortcut") openSecondaryModal("shortcuts", false);
+                else if (id === "logs") openSecondaryModal("logs", false);
+                else if (id === "guide") openOnboarding();
+                else if (id === "clear") clearQueue();
+              }}
+              class={`size-8 items-center justify-center rounded-(--radius) hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade}`}
+            >
+              <Icon name="more" size={15.5} tone="muted" />
+            </MenuButton>
+          </If>
+        </View>
+      </View>
+
+      {/* Equal-Height 3-Column Body Row: Sidebar (208px) + Pure Stage (flex-1) + Docked Inspector (256/248px) */}
+      <View class="flex-1 min-h-0 flex-row gap-2 px-2 pb-2 relative">
+        <If when={showInlineSidebar()}>
+          <Sidebar onPickFiles={() => void pickImagesFromDialog()} />
         </If>
 
-        {/* Non-blocking Floating Toast centered over the main workspace (click to dismiss) */}
-        <If when={!hasModal() ? toastNotice() : null}>
-          {(toast) => (
-            <View class="absolute top-18 inset-x-0 flex-row justify-center pointer-events-none">
-              <View
-                onPress={dismissToast}
-                class="flex-row items-center gap-2.5 rounded-xl border border-border bg-popover/92 px-4 py-2 shadow-lg pointer-events-auto"
-                style={{ backdropFilter: "blur(14px)" }}
-              >
-                <Text
-                  class={`text-xs font-medium ${
-                    toast().tone === "error"
-                      ? "text-destructive"
-                      : toast().tone === "success"
-                        ? "text-success"
-                        : "text-popover-foreground"
-                  }`}
+        {/* Pure Unobstructed Center Stage */}
+        <View class="flex-1 min-w-0 min-h-0 relative">
+          <Stage onPickFiles={() => void pickImagesFromDialog()} />
+
+          {/* Non-blocking Floating Toast anchored above Zoom Pill inside Stage */}
+          <If when={!hasModal() ? toastNotice() : null}>
+            {(toast) => (
+              <View class="absolute bottom-16 inset-x-0 flex-row justify-center pointer-events-none z-20">
+                <View
+                  onPress={dismissToast}
+                  class="flex-row items-center gap-2.5 rounded-xl border border-border bg-popover/94 px-3.5 py-2 shadow-lg pointer-events-auto"
+                  style={{ backdropFilter: "blur(14px)" }}
                 >
-                  {toast().text}
-                </Text>
-                <If when={toast().canUndo}>
-                  <Button
-                    label={t("undo")}
-                    variant="ghost"
-                    size="sm"
-                    onPress={undoQueueChange}
-                  />
-                </If>
+                  <Text
+                    class={`text-xs font-medium ${
+                      toast().tone === "error"
+                        ? "text-destructive"
+                        : toast().tone === "success"
+                          ? "text-success"
+                          : "text-popover-foreground"
+                    }`}
+                  >
+                    {toast().text}
+                  </Text>
+                  <If when={toast().canUndo}>
+                    <Button
+                      label={t("undo")}
+                      variant="ghost"
+                      size="sm"
+                      onPress={undoQueueChange}
+                    />
+                  </If>
+                  <If when={toast().actionLabel && toast().onAction}>
+                    <Button
+                      label={toast().actionLabel!}
+                      variant="secondary"
+                      size="sm"
+                      onPress={() => {
+                        const fn = toast().onAction;
+                        dismissToast();
+                        if (fn) fn();
+                      }}
+                    />
+                  </If>
+                </View>
               </View>
-            </View>
-          )}
+            )}
+          </If>
+        </View>
+
+        <If when={showInspector()}>
+          <DockedInspector compact={isCompact()} />
+        </If>
+
+        {/* Compact Mode (<1040pt) Left Overlay Drawer */}
+        <If when={drawerOpen() && useCompactDrawer() && !focusMode()}>
+          <View
+            onPress={() => {
+              easeLayout(180);
+              drawerOpen.set(false);
+            }}
+            class="absolute inset-0 z-30 bg-black/40"
+          />
+          <View class="absolute top-0 bottom-2 left-2 z-40">
+            <Sidebar isDrawer onPickFiles={() => void pickImagesFromDialog()} />
+          </View>
         </If>
       </View>
 
@@ -342,7 +543,7 @@ mount(() => (
     title="Foldjay"
     titleBar={
       platform.os === "macos"
-        ? { style: "hidden", height: 48, controlsOffset: { x: 22, y: 20 } }
+        ? { style: "hidden", height: 52, controlsOffset: { x: 18, y: 18 } }
         : { style: "hidden", height: 56 }
     }
     defaultSize={{ width: 1160, height: 760 }}

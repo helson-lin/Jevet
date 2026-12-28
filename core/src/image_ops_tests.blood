@@ -152,3 +152,57 @@ test "probe and compress reject corrupt input and unknown formats" {
     let valid_png = image.png_encode(make_test_rgba(4u32, 4u32))?
     assert (try compress_image_bytes(valid_png.view_of(), CompressOptions { format: "heic_unknown" })).is_err()
 }
+
+test "encode_jpeg_within_budget binary searches quality and reports hit_budget" {
+    // High-frequency textured image so JPEG bytes vary clearly across quality levels
+    let w: u32 = 128u32
+    let h: u32 = 128u32
+    let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let v = ((x * 37u32 + y * 53u32 + (x ^ y) * 19u32) % 256u32).to_u8()
+            let v2 = ((x * 13u32 + y * 71u32) % 256u32).to_u8()
+            px.push(v)
+            px.push(v2)
+            px.push((255u8 - v))
+            px.push(255u8)
+        }
+    }
+    let src = image.Image { w, h, pixels: move px }
+    let png_bytes = image.png_encode(src)?
+
+    // High quality baseline
+    let (hi_jpg, _) = compress_image_bytes(
+        png_bytes.view_of(),
+        CompressOptions { format: "jpeg", quality: 95u32 },
+    )?
+    // Pick a tight budget roughly half of the Q95 size
+    let budget = hi_jpg.len() / 2u64
+    let (fit_jpg, fit_res) = compress_image_bytes(
+        png_bytes.view_of(),
+        CompressOptions { format: "jpeg", quality: 95u32, max_bytes: budget },
+    )?
+    assert fit_res.hit_budget
+    assert fit_jpg.len() <= budget
+    assert fit_res.used_quality < 95u32 && fit_res.used_quality >= 10u32
+
+    // Impossible budget (10 bytes) returns smallest Q10 with hit_budget == false
+    let (_, miss_res) = compress_image_bytes(
+        png_bytes.view_of(),
+        CompressOptions { format: "jpeg", quality: 95u32, max_bytes: 10u64 },
+    )?
+    assert !miss_res.hit_budget
+    assert miss_res.used_quality == 10u32
+}
+
+test "encode_ico_multi packs multiple resolutions up to source size" {
+    let src = make_test_rgba(128u32, 128u32)
+    let ico = encode_ico_multi(src, true)?
+    // 16, 32, 48, 64, 128 => 5 entries
+    assert ico[0] == 0u8 && ico[1] == 0u8
+    assert ico[2] == 1u8 && ico[3] == 0u8
+    assert ico[4] == 5u8 && ico[5] == 0u8
+    assert ico[6] == 16u8 && ico[7] == 16u8
+    assert ico[6u64 + 16u64] == 32u8
+    assert ico[6u64 + 64u64] == 128u8
+}

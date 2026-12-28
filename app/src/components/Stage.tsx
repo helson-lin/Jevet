@@ -1,4 +1,4 @@
-import { Image, ShaderEffect, ShaderTransition, signal, Text, View } from "nsh";
+import { Image, Shader, ShaderEffect, ShaderTransition, signal, Text, View } from "nsh";
 import { Button as BaseButton, Slider as BaseSlider } from "nsh/base";
 import { PROVIDER_NAMES } from "../executionProvider";
 import { uriToLocalPath } from "../fileUri";
@@ -7,20 +7,40 @@ import {
   activeTool,
   addFiles,
   appBooting,
+  compressMode,
+  compressPreviewBusy,
+  computeResizeForItem,
   currentBgHex,
   currentItem,
+  cutoutCanvasPreset,
+  cutoutHasFraming,
+  cutoutShowSafeGuide,
   focusMode,
+  formatBytes,
   generateCutoutPreview,
   holdOriginal,
+  lockAspect,
+  maskOnlyPreview,
   modelMetaFor,
+  pasteFromClipboard,
   previewBusy,
   previewMode,
+  resetResizeToOriginal,
+  resizeAxis,
+  resizeCustomized,
+  resizeFit,
+  resizeMode,
+  resizeOverLimit,
+  resizePercent,
+  resizeWidth,
   settings,
   splitPos,
   zoomLevel,
 } from "../store/appStore";
 import {
   Button,
+  CHECKERBOARD_DARK_WGSL,
+  CHECKERBOARD_LIGHT_WGSL,
   CUTOUT_REVEAL_WGSL,
   CUTOUT_SCAN_WGSL,
   DitherOrb,
@@ -28,22 +48,54 @@ import {
   Icon,
   motion,
   Spinner,
+  tip,
 } from "../ui";
 
 export function Stage(props: { onPickFiles: () => void }) {
   const draggingFiles = signal(false);
+  const gridShaderFailed = signal(false);
   const stageWidth = signal(720);
+  const stageHeight = signal(520);
   let lastRevealItemId = "";
 
   const item = () => currentItem();
   const isCutout = () => activeTool() === "cut" && !!item();
+  const isCompress = () => activeTool() === "compress" && !!item();
   const hasCutoutImg = () => !!item()?.previewCutoutPath;
-  const showCompare = () =>
-    isCutout() && hasCutoutImg() && previewMode() === "compare" && !holdOriginal();
-  const showResultOnly = () =>
+  const hasCompressImg = () => !!item()?.compressPreviewPath;
+
+  const isSideBySideCutout = () =>
+    isCutout() &&
+    hasCutoutImg() &&
+    cutoutHasFraming() &&
+    previewMode() === "compare" &&
+    !holdOriginal();
+
+  const showCutoutCurtain = () =>
+    isCutout() &&
+    hasCutoutImg() &&
+    !cutoutHasFraming() &&
+    previewMode() === "compare" &&
+    !holdOriginal();
+
+  const showCompressCurtain = () =>
+    isCompress() && hasCompressImg() && previewMode() === "compare" && !holdOriginal();
+
+  const showCurtain = () => showCutoutCurtain() || showCompressCurtain();
+
+  const showCutoutResultOnly = () =>
     isCutout() && hasCutoutImg() && previewMode() === "result" && !holdOriginal();
 
-  const zoomText = () => (zoomLevel() === 100 ? t("fit") : `${(zoomLevel() / 100).toFixed(2).replace(/\.?0+$/, "")}×`);
+  const showCompressResultOnly = () =>
+    isCompress() && hasCompressImg() && previewMode() === "result" && !holdOriginal();
+
+  const checkerShader = () =>
+    settings().appearance === "light" ? CHECKERBOARD_LIGHT_WGSL : CHECKERBOARD_DARK_WGSL;
+
+  const zoomText = () =>
+    zoomLevel() === 100
+      ? t("fit")
+      : `${(zoomLevel() / 100).toFixed(2).replace(/\.?0+$/, "")}×`;
 
   const setZoom = (next: number) => {
     zoomLevel.set(Math.max(25, Math.min(300, next)));
@@ -61,6 +113,7 @@ export function Stage(props: { onPickFiles: () => void }) {
       }}
       onLayout={({ bounds }) => {
         if (bounds.size.width > 0) stageWidth.set(bounds.size.width);
+        if (bounds.size.height > 0) stageHeight.set(bounds.size.height);
       }}
       class={`flex-1 min-h-0 overflow-hidden rounded-2xl relative border ${
         item()
@@ -68,7 +121,17 @@ export function Stage(props: { onPickFiles: () => void }) {
           : "border-dashed border-border bg-surface-inset"
       }`}
     >
-      {/* Non-shifting drag highlight overlay (constant outer 1px border) */}
+      {/* Persistent Studio Canvas Grid Background */}
+      <If when={!gridShaderFailed()}>
+        <Shader
+          source={checkerShader()}
+          paused
+          onError={() => gridShaderFailed.set(true)}
+          class="absolute inset-0 pointer-events-none"
+        />
+      </If>
+
+      {/* Non-shifting drag highlight overlay */}
       <If when={draggingFiles()}>
         <View class="absolute inset-0 z-10 rounded-2xl border-2 border-dashed border-primary bg-accent/35 pointer-events-none" />
       </If>
@@ -81,19 +144,29 @@ export function Stage(props: { onPickFiles: () => void }) {
               <Icon name="image" size={24} tone={draggingFiles() ? "primary" : "muted"} />
             </View>
             <View class="items-center gap-1.5">
-              <Text class={`text-lg font-semibold text-foreground ${headingTracking()}`}>{t("drop")}</Text>
+              <Text class={`text-lg font-semibold text-foreground ${headingTracking()}`}>
+                {t("drop")}
+              </Text>
               <Text class="text-xs tracking-wide text-muted-foreground">
                 PNG · JPEG · WebP · HEIC · GIF · BMP
               </Text>
             </View>
-            <Button
-              label={t("choose")}
-              variant="primary"
-              onPress={props.onPickFiles}
-              class="h-9.5 px-5"
-            />
+            <View class="flex-row items-center gap-2">
+              <Button
+                label={t("choose")}
+                variant="primary"
+                onPress={props.onPickFiles}
+                class="h-9.5 px-5"
+              />
+              <Button
+                label={t("pasteImage")}
+                variant="secondary"
+                icon="clipboard"
+                onPress={() => void pasteFromClipboard()}
+                class="h-9.5 px-3.5"
+              />
+            </View>
             <Text class="text-xs text-muted-foreground">{t("local")}</Text>
-            {/* Reserved fixed-height slot so empty state never jumps when bootstrap finishes */}
             <View class="h-7 items-center justify-center">
               <If when={appBooting()}>
                 <View class="flex-row items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
@@ -111,12 +184,161 @@ export function Stage(props: { onPickFiles: () => void }) {
           const splitPx = () => Math.round((stageWidth() * splitPos()) / 100);
           const scanning = () => isCutout() && previewBusy();
 
-          // Run the dither-sweep reveal only when a cutout resolves for the same image
-          // (switching between different queue items stays instant & interruptible).
+          const resizeComp = () => computeResizeForItem(cur());
+
+          const resizeVisual = () => {
+            const c = cur();
+            const ow = c.info?.width;
+            const oh = c.info?.height;
+            if (
+              activeTool() !== "resize" ||
+              !resizeCustomized() ||
+              holdOriginal() ||
+              !ow ||
+              !oh ||
+              resizeMode() !== "pixels" ||
+              lockAspect()
+            ) {
+              return null;
+            }
+            const comp = resizeComp();
+            const availW = Math.max(100, stageWidth() - 32);
+            const availH = Math.max(100, stageHeight() - 72);
+            const origAspect = ow / oh;
+            let drawW = availW;
+            let drawH = drawW / origAspect;
+            if (drawH > availH) {
+              drawH = availH;
+              drawW = drawH * origAspect;
+            }
+
+            const fit = resizeFit();
+            if (fit === "cover") {
+              const targetAspect = comp.w / Math.max(1, comp.h);
+              let cropW = drawW;
+              let cropH = cropW / targetAspect;
+              if (cropH > drawH) {
+                cropH = drawH;
+                cropW = cropH * targetAspect;
+              }
+              return {
+                kind: "cover" as const,
+                drawW: Math.round(drawW),
+                drawH: Math.round(drawH),
+                cropW: Math.round(cropW),
+                cropH: Math.round(cropH),
+                padX: Math.max(0, Math.round((drawW - cropW) / 2)),
+                padY: Math.max(0, Math.round((drawH - cropH) / 2)),
+              };
+            }
+            if (fit === "fill") {
+              const targetAspect = comp.w / Math.max(1, comp.h);
+              let fillW = availW;
+              let fillH = fillW / targetAspect;
+              if (fillH > availH) {
+                fillH = availH;
+                fillW = fillH * targetAspect;
+              }
+              return {
+                kind: "fill" as const,
+                fillW: Math.round(fillW),
+                fillH: Math.round(fillH),
+              };
+            }
+            const boxAspect = comp.reqW / Math.max(1, comp.reqH);
+            let boxW = drawW;
+            let boxH = boxW / boxAspect;
+            if (boxH < drawH) {
+              boxH = drawH;
+              boxW = boxH * boxAspect;
+            }
+            const fitScale = Math.min(1, availW / boxW, availH / boxH);
+            return {
+              kind: "contain" as const,
+              boxW: Math.round(boxW * fitScale),
+              boxH: Math.round(boxH * fitScale),
+              imgW: Math.round(drawW * fitScale),
+              imgH: Math.round(drawH * fitScale),
+            };
+          };
+
+          const resizeHud = () => {
+            if (activeTool() !== "resize") return null;
+            const c = cur();
+            const ow = c.info?.width;
+            const oh = c.info?.height;
+            if (!ow || !oh) return null;
+            const overLimit = resizeOverLimit();
+            const comp = resizeComp();
+            const changed = comp.w !== ow || comp.h !== oh;
+            if (!overLimit && !resizeCustomized()) return null;
+            if (!overLimit && !changed && lockAspect() && !comp.keptOriginal) return null;
+
+            const aspectDistort =
+              resizeMode() === "pixels" &&
+              !lockAspect() &&
+              resizeFit() === "fill" &&
+              Math.abs(comp.w / Math.max(1, comp.h) / (ow / oh) - 1) > 0.05;
+
+            let tag = "";
+            let tone: "normal" | "warn" | "kept" = "normal";
+            if (overLimit) {
+              tag = t("limitInline");
+              tone = "warn";
+            } else if (comp.keptOriginal) {
+              tag = t("keptTag");
+              tone = "kept";
+            } else if (comp.upscaled) {
+              const pctNow = Math.round(Math.max(comp.w / ow, comp.h / oh) * 100);
+              tag = `↑ ${pctNow}% · ${t("upscaleTag")}`;
+              tone = "warn";
+            } else if (resizeMode() === "percent") {
+              tag = `${resizePercent()}%`;
+            } else if (!lockAspect()) {
+              tag =
+                resizeFit() === "cover"
+                  ? t("fitCoverShort")
+                  : resizeFit() === "contain"
+                    ? t("fitContainShort")
+                    : t("fitFillShort");
+              if (aspectDistort) tone = "warn";
+            } else if (resizeAxis() === "max") {
+              tag = `≤ ${resizeWidth()} px`;
+            } else {
+              tag = `${Math.max(1, Math.round((comp.w / ow) * 100))}%`;
+            }
+
+            return {
+              orig: `${ow} × ${oh}`,
+              target: `${comp.w} × ${comp.h} px`,
+              tag,
+              tone,
+            };
+          };
+
+          const compressHud = () => {
+            if (!isCompress()) return null;
+            const c = cur();
+            const orig = c.info?.byteSize ?? 0;
+            const est = c.compressPreviewResult;
+            if (!est || orig <= 0) return null;
+            const delta = Math.round(((est.outBytes - orig) / orig) * 100);
+            return {
+              orig: formatBytes(orig),
+              out: formatBytes(est.outBytes),
+              delta: delta <= 0 ? `${delta}%` : `+${delta}%`,
+              isSavings: delta <= 0,
+              q: est.usedQuality > 0 ? `Q${est.usedQuality}` : "",
+              budget: compressMode() === "budget",
+              hitBudget: est.hitBudget,
+            };
+          };
+
           const revealValue = () => {
             const c = cur();
-            const val = isCutout() && c.previewCutoutPath ? `cutout:${c.previewCutoutPath}` : `source:${c.id}`;
-            return val;
+            return isCutout() && c.previewCutoutPath
+              ? `cutout:${c.previewCutoutPath}`
+              : `source:${c.id}`;
           };
           const revealSource = () => {
             const c = cur();
@@ -127,63 +349,275 @@ export function Stage(props: { onPickFiles: () => void }) {
               : undefined;
           };
 
+          const rightImageSrc = () => {
+            const c = cur();
+            if ((showCutoutCurtain() || showCutoutResultOnly()) && c.previewCutoutPath) {
+              return c.previewCutoutPath;
+            }
+            if ((showCompressCurtain() || showCompressResultOnly()) && c.compressPreviewPath) {
+              return c.compressPreviewPath;
+            }
+            return c.inputPath;
+          };
+
           return (
             <View class="flex-1 relative items-center justify-center overflow-hidden">
-              {/* GPU ShaderTransition (dither-sweep reveal on cutout ready) + ShaderEffect (optical scan while busy) */}
-              <ShaderTransition
-                value={revealValue()}
-                duration={560}
-                source={revealSource()}
-                fallback="none"
-                class="absolute inset-0"
-              >
-                <ShaderEffect
-                  source={scanning() ? CUTOUT_SCAN_WGSL : undefined}
-                  class="absolute inset-0"
-                >
-                  {/* Background canvas for cutout result */}
-                  <View
-                    class="absolute inset-0 items-center justify-center p-4 pb-14"
-                    style={
-                      isCutout() && (showCompare() || showResultOnly()) && bgHex()
-                        ? { backgroundColor: bgHex() }
-                        : undefined
-                    }
+              {/* Side-by-Side Dual Artboard Compare (when Trim or E-commerce Canvas Framing is active) */}
+              <If
+                when={isSideBySideCutout()}
+                else={
+                  <ShaderTransition
+                    value={revealValue()}
+                    duration={560}
+                    source={revealSource()}
+                    fallback="none"
+                    class="absolute inset-0"
                   >
+                    <ShaderEffect
+                      source={scanning() ? CUTOUT_SCAN_WGSL : undefined}
+                      class="absolute inset-0"
+                    >
+                      {/* Main Result / Source / Resize WYSIWYG Canvas */}
+                      <View
+                        class="absolute inset-0 items-center justify-center p-4 pb-14"
+                        style={
+                          isCutout() &&
+                          (showCutoutCurtain() || showCutoutResultOnly()) &&
+                          bgHex() &&
+                          !maskOnlyPreview()
+                            ? { backgroundColor: bgHex() }
+                            : undefined
+                        }
+                      >
+                        <If
+                          when={resizeVisual()}
+                          else={
+                            <View class="size-full items-center justify-center relative">
+                              <Image
+                                src={rightImageSrc()}
+                                class="size-full object-contain"
+                                style={{ transform: [{ scale: scale() }] }}
+                              />
+                              {/* Optional 85% Safe Margin Guide for E-commerce Framing */}
+                              <If
+                                when={
+                                  isCutout() &&
+                                  cutoutShowSafeGuide() &&
+                                  cutoutCanvasPreset() !== "original"
+                                }
+                              >
+                                <View class="absolute inset-[7.5%] rounded-md border border-dashed border-primary/70 pointer-events-none" />
+                              </If>
+                            </View>
+                          }
+                        >
+                          {(vis) => (
+                            <View style={{ transform: [{ scale: scale() }] }}>
+                              {/* Cover: Darkroom center-crop viewfinder overlay */}
+                              <If when={vis().kind === "cover"}>
+                                {() => {
+                                  const v = vis() as {
+                                    kind: "cover";
+                                    drawW: number;
+                                    drawH: number;
+                                    cropW: number;
+                                    cropH: number;
+                                    padX: number;
+                                    padY: number;
+                                  };
+                                  return (
+                                    <View
+                                      testID="resize-crop-preview"
+                                      class="relative overflow-hidden rounded-[3px]"
+                                      style={{ width: v.drawW, height: v.drawH }}
+                                    >
+                                      <Image
+                                        src={cur().inputPath}
+                                        class="size-full object-contain"
+                                      />
+                                      <View
+                                        class="absolute top-0 left-0 right-0 bg-black/60 pointer-events-none"
+                                        style={{ height: v.padY }}
+                                      />
+                                      <View
+                                        class="absolute bottom-0 left-0 right-0 bg-black/60 pointer-events-none"
+                                        style={{ height: v.padY }}
+                                      />
+                                      <View
+                                        class="absolute left-0 bg-black/60 pointer-events-none"
+                                        style={{ top: v.padY, bottom: v.padY, width: v.padX }}
+                                      />
+                                      <View
+                                        class="absolute right-0 bg-black/60 pointer-events-none"
+                                        style={{ top: v.padY, bottom: v.padY, width: v.padX }}
+                                      />
+                                      <View
+                                        class="absolute border border-white/85 pointer-events-none"
+                                        style={{
+                                          left: v.padX,
+                                          top: v.padY,
+                                          width: v.cropW,
+                                          height: v.cropH,
+                                        }}
+                                      >
+                                        <View
+                                          class="absolute left-0 right-0 h-px bg-white/15"
+                                          style={{ top: Math.round(v.cropH / 3) }}
+                                        />
+                                        <View
+                                          class="absolute left-0 right-0 h-px bg-white/15"
+                                          style={{ top: Math.round((v.cropH * 2) / 3) }}
+                                        />
+                                        <View
+                                          class="absolute top-0 bottom-0 w-px bg-white/15"
+                                          style={{ left: Math.round(v.cropW / 3) }}
+                                        />
+                                        <View
+                                          class="absolute top-0 bottom-0 w-px bg-white/15"
+                                          style={{ left: Math.round((v.cropW * 2) / 3) }}
+                                        />
+                                        <View class="absolute -top-px -left-px h-0.5 w-2.5 bg-white" />
+                                        <View class="absolute -top-px -left-px w-0.5 h-2.5 bg-white" />
+                                        <View class="absolute -top-px -right-px h-0.5 w-2.5 bg-white" />
+                                        <View class="absolute -top-px -right-px w-0.5 h-2.5 bg-white" />
+                                        <View class="absolute -bottom-px -left-px h-0.5 w-2.5 bg-white" />
+                                        <View class="absolute -bottom-px -left-px w-0.5 h-2.5 bg-white" />
+                                        <View class="absolute -bottom-px -right-px h-0.5 w-2.5 bg-white" />
+                                        <View class="absolute -bottom-px -right-px w-0.5 h-2.5 bg-white" />
+                                      </View>
+                                    </View>
+                                  );
+                                }}
+                              </If>
+
+                              {/* Fill: Real-time aspect stretch preview */}
+                              <If when={vis().kind === "fill"}>
+                                {() => {
+                                  const v = vis() as {
+                                    kind: "fill";
+                                    fillW: number;
+                                    fillH: number;
+                                  };
+                                  return (
+                                    <View
+                                      testID="resize-fill-preview"
+                                      class="overflow-hidden rounded-[3px]"
+                                      style={{ width: v.fillW, height: v.fillH }}
+                                    >
+                                      <Image
+                                        src={cur().inputPath}
+                                        class="size-full"
+                                        style={{ objectFit: "fill" }}
+                                      />
+                                    </View>
+                                  );
+                                }}
+                              </If>
+
+                              {/* Contain: Dashed target bounding box around intact original */}
+                              <If when={vis().kind === "contain"}>
+                                {() => {
+                                  const v = vis() as {
+                                    kind: "contain";
+                                    boxW: number;
+                                    boxH: number;
+                                    imgW: number;
+                                    imgH: number;
+                                  };
+                                  return (
+                                    <View
+                                      testID="resize-contain-preview"
+                                      class="items-center justify-center rounded border border-dashed border-foreground/35"
+                                      style={{ width: v.boxW, height: v.boxH }}
+                                    >
+                                      <Image
+                                        src={cur().inputPath}
+                                        style={{
+                                          width: v.imgW,
+                                          height: v.imgH,
+                                          objectFit: "contain",
+                                        }}
+                                      />
+                                    </View>
+                                  );
+                                }}
+                              </If>
+                            </View>
+                          )}
+                        </If>
+                      </View>
+
+                      {/* Left Clipped Original Layer in Curtain Compare Mode */}
+                      <If when={showCurtain()}>
+                        <View
+                          class="absolute left-0 top-0 bottom-0 overflow-hidden bg-surface-inset"
+                          style={{ width: splitPx() }}
+                        >
+                          <If when={!gridShaderFailed()}>
+                            <Shader
+                              source={checkerShader()}
+                              paused
+                              onError={() => gridShaderFailed.set(true)}
+                              class="absolute inset-0 pointer-events-none"
+                            />
+                          </If>
+                          <View
+                            class="h-full items-center justify-center p-4 pb-14"
+                            style={{ width: stageWidth() }}
+                          >
+                            <Image
+                              src={cur().inputPath}
+                              class="size-full object-contain"
+                              style={{ transform: [{ scale: scale() }] }}
+                            />
+                          </View>
+                        </View>
+                      </If>
+                    </ShaderEffect>
+                  </ShaderTransition>
+                }
+              >
+                {/* Dual Artboard Side-by-Side view */}
+                <View testID="cutout-side-by-side" class="flex-1 w-full flex-row gap-3 p-4 pb-16">
+                  <View class="flex-1 min-w-0 rounded-xl border border-border bg-card/30 overflow-hidden relative items-center justify-center p-3">
                     <Image
-                      src={
-                        (showCompare() || showResultOnly()) && cur().previewCutoutPath
-                          ? cur().previewCutoutPath!
-                          : cur().inputPath
-                      }
+                      src={cur().inputPath}
                       class="size-full object-contain"
                       style={{ transform: [{ scale: scale() }] }}
                     />
-                  </View>
-
-                  {/* Left Clipped Original Layer in Compare Mode */}
-                  <If when={showCompare()}>
-                    <View
-                      class="absolute left-0 top-0 bottom-0 overflow-hidden bg-surface-inset"
-                      style={{ width: splitPx() }}
-                    >
-                      <View
-                        class="h-full items-center justify-center p-4 pb-14"
-                        style={{ width: stageWidth() }}
-                      >
-                        <Image
-                          src={cur().inputPath}
-                          class="size-full object-contain"
-                          style={{ transform: [{ scale: scale() }] }}
-                        />
-                      </View>
+                    <View class="absolute top-2.5 left-2.5 rounded-md bg-black/55 px-2 py-0.5">
+                      <Text class="text-[11px] font-medium text-white">{t("source")}</Text>
                     </View>
-                  </If>
-                </ShaderEffect>
-              </ShaderTransition>
+                  </View>
+                  <View
+                    class="flex-1 min-w-0 rounded-xl border border-border overflow-hidden relative items-center justify-center p-3"
+                    style={bgHex() && !maskOnlyPreview() ? { backgroundColor: bgHex() } : undefined}
+                  >
+                    <If when={!bgHex() && !maskOnlyPreview() && !gridShaderFailed()}>
+                      <Shader
+                        source={checkerShader()}
+                        paused
+                        onError={() => gridShaderFailed.set(true)}
+                        class="absolute inset-0 pointer-events-none"
+                      />
+                    </If>
+                    <Image
+                      src={cur().previewCutoutPath!}
+                      class="size-full object-contain"
+                      style={{ transform: [{ scale: scale() }] }}
+                    />
+                    <If when={cutoutShowSafeGuide() && cutoutCanvasPreset() !== "original"}>
+                      <View class="absolute inset-[7.5%] rounded-md border border-dashed border-primary/70 pointer-events-none" />
+                    </If>
+                    <View class="absolute top-2.5 right-2.5 rounded-md bg-black/55 px-2 py-0.5">
+                      <Text class="text-[11px] font-medium text-white">{t("after")}</Text>
+                    </View>
+                  </View>
+                </View>
+              </If>
 
               {/* Compare Divider Line + Circular Handle + Interactive Slider */}
-              <If when={showCompare() && !scanning()}>
+              <If when={showCurtain() && !scanning()}>
                 <View
                   class="absolute top-0 bottom-0 w-10 items-center justify-center pointer-events-none"
                   style={{ left: Math.max(0, splitPx() - 20) }}
@@ -217,12 +651,14 @@ export function Stage(props: { onPickFiles: () => void }) {
                 >
                   <Text class="text-xs font-medium text-white">{t("source")}</Text>
                 </View>
-                <View
-                  class="absolute top-3.5 right-3.5 rounded-md bg-black/55 px-2.5 py-1"
-                  style={{ backdropFilter: "blur(12px)" }}
-                >
-                  <Text class="text-xs font-medium text-white">{t("after")}</Text>
-                </View>
+                <If when={!isCompress()}>
+                  <View
+                    class="absolute top-3.5 right-3.5 rounded-md bg-black/55 px-2.5 py-1"
+                    style={{ backdropFilter: "blur(12px)" }}
+                  >
+                    <Text class="text-xs font-medium text-white">{t("after")}</Text>
+                  </View>
+                </If>
               </If>
 
               {/* Hold-Space Original Indicator */}
@@ -233,6 +669,106 @@ export function Stage(props: { onPickFiles: () => void }) {
                 >
                   <Text class="text-xs font-medium text-white">{t("source")}</Text>
                 </View>
+              </If>
+
+              {/* Compress Size Estimator HUD Pill (top-right) */}
+              <If when={compressHud()}>
+                {(hud) => (
+                  <View
+                    testID="compress-stage-badge"
+                    class="absolute top-3.5 right-3.5 h-7 flex-row items-center gap-1.5 rounded-lg border border-white/15 bg-black/68 px-2.5"
+                    style={{ backdropFilter: "blur(14px)" }}
+                  >
+                    <If when={compressPreviewBusy()}>
+                      <Spinner size={11} tone="white" />
+                    </If>
+                    <Text
+                      class="font-mono text-xs text-white/60 whitespace-nowrap"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {hud().orig}
+                    </Text>
+                    <Text class="text-xs text-white/45">→</Text>
+                    <Text
+                      class="font-mono text-xs font-semibold text-white whitespace-nowrap"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {hud().out}
+                    </Text>
+                    <Text
+                      class={`font-mono text-[11px] font-semibold whitespace-nowrap ${
+                        hud().isSavings ? "text-success" : "text-warning"
+                      }`}
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {hud().delta}
+                    </Text>
+                    <If when={hud().q}>
+                      <View class="mx-0.5 h-3 w-px bg-white/20" />
+                      <Text
+                        class="font-mono text-[11px] text-white/80 whitespace-nowrap"
+                        style={{ fontVariant: ["tabular-nums"] }}
+                      >
+                        {hud().q}
+                      </Text>
+                    </If>
+                  </View>
+                )}
+              </If>
+
+              {/* Upgraded Resize Darkroom HUD Pill */}
+              <If when={resizeHud()}>
+                {(hud) => (
+                  <View
+                    testID="resize-stage-badge"
+                    class={`absolute top-3.5 right-3.5 h-7 flex-row items-center gap-1.5 rounded-lg border px-2.5 ${
+                      hud().tone === "warn"
+                        ? "border-warning/65 bg-black/78"
+                        : "border-white/15 bg-black/68"
+                    }`}
+                    style={{ backdropFilter: "blur(14px)" }}
+                  >
+                    <Text
+                      class="font-mono text-xs text-white/60 whitespace-nowrap"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {hud().orig}
+                    </Text>
+                    <Text class="text-xs text-white/45">→</Text>
+                    <Text
+                      class="font-mono text-xs font-semibold text-white whitespace-nowrap"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {hud().target}
+                    </Text>
+                    <View class="mx-0.5 h-3 w-px bg-white/20" />
+                    <If when={hud().tone === "warn"}>
+                      <View class="size-1.5 rounded-full bg-warning" />
+                    </If>
+                    <Text
+                      class={`text-[11px] font-medium whitespace-nowrap ${
+                        hud().tone === "warn"
+                          ? "text-warning"
+                          : hud().tone === "kept"
+                            ? "text-success"
+                            : "text-white/85"
+                      }`}
+                    >
+                      {hud().tag}
+                    </Text>
+                    <If when={resizeCustomized()}>
+                      <BaseButton
+                        testID="resize-reset-btn"
+                        tooltip={tip(t("resetSize"), "bottom")}
+                        accessibilityLabel={t("resetSize")}
+                        onPress={resetResizeToOriginal}
+                        class="ml-0.5 size-5 items-center justify-center rounded hover:bg-white/15"
+                      >
+                        <Icon name="refresh" size={11} tone="white" />
+                      </BaseButton>
+                    </If>
+                  </View>
+                )}
               </If>
 
               {/* Cutout preview CTA when idle without cached cutout */}
@@ -254,7 +790,7 @@ export function Stage(props: { onPickFiles: () => void }) {
                 </View>
               </If>
 
-              {/* Compact Frosted-Glass AI Processing Capsule (top-center, leaves subject unobstructed) */}
+              {/* Compact Frosted-Glass AI Processing Capsule */}
               <If when={scanning()}>
                 <View class="absolute top-3.5 inset-x-0 flex-row justify-center pointer-events-none">
                   <View

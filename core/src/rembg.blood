@@ -38,6 +38,85 @@ pub struct RemoveBgResult {
     pub total_ms: f64,
 }
 
+@derive(std.Json, std.Eq, std.Show)
+pub struct MaskInferOptions {
+    /// Intra-op CPU thread count for ONNX Runtime (default 4).
+    pub threads: i32 = 4i32,
+    /// Attempt hardware acceleration (CoreML / DirectML / CUDA) with CPU fallback.
+    pub use_gpu: bool = false,
+    /// Normalization mode: "auto" (default), "imagenet", "rmbg", or "unit".
+    pub norm_mode: str = "auto",
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct MaskInferResult {
+    pub orig_w: u32,
+    pub orig_h: u32,
+    pub model_w: u32,
+    pub model_h: u32,
+    pub active_ep: str,
+    pub norm_mode: str,
+    pub decode_ms: f64,
+    pub preprocess_ms: f64,
+    pub infer_ms: f64,
+    pub mask_ms: f64,
+    pub total_ms: f64,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ComposeCutoutOptions {
+    /// Output format: "png" (default), "webp", "jpeg", "bmp", "qoi", "ico".
+    pub output_format: str = "png",
+    /// Lossy quality 1..100 (JPEG).
+    pub quality: u32 = 95u32,
+    /// Optional target maximum bytes for JPEG (0 = disabled).
+    pub max_bytes: u64 = 0u64,
+    /// 0 = smooth soft alpha; 1..255 = hard binary threshold.
+    pub alpha_threshold: u8 = 0u8,
+    /// Edge color decontamination strength 0..100.
+    pub decontaminate: u8 = 0u8,
+    /// Edge shrink/expand in pixels (-8..+8).
+    pub edge_shift: i32 = 0i32,
+    /// Edge feather radius in pixels (0..12).
+    pub edge_feather: u32 = 0u32,
+    /// Trim transparent margins to foreground bounding box.
+    pub trim: bool = false,
+    /// Optional target canvas width (0 = keep image size).
+    pub canvas_w: u32 = 0u32,
+    /// Optional target canvas height (0 = keep image size).
+    pub canvas_h: u32 = 0u32,
+    /// Subject fill ratio inside target canvas (0.1..1.0, default 0.85).
+    pub subject_scale: f64 = 0.85,
+    /// Alignment inside target canvas: "center" (default) or "bottom".
+    pub align: str = "center",
+    /// Ground contact shadow opacity (0..100, 0 = off).
+    pub shadow_opacity: u8 = 0u8,
+    /// Outer sticker stroke width in pixels (0..32, 0 = off).
+    pub stroke_px: u32 = 0u32,
+    /// Outer sticker stroke hex color (default "#ffffff").
+    pub stroke_hex: str = "#ffffff",
+    /// Optional hex background color; empty keeps transparency.
+    pub bg_hex: str = "",
+    /// When true, outputs pure grayscale Alpha Mask.
+    pub mask_only: bool = false,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ComposeCutoutResult {
+    pub orig_w: u32,
+    pub orig_h: u32,
+    pub out_w: u32,
+    pub out_h: u32,
+    pub out_bytes: u64,
+    pub output_format: str,
+    pub fg_ratio: f64,
+    pub used_quality: u32,
+    pub hit_budget: bool,
+    pub compose_ms: f64,
+    pub encode_ms: f64,
+    pub total_ms: f64,
+}
+
 /// Converts RGBA8 pixels (`w * h * 4`) into a float32 tensor in NCHW or NHWC layout.
 /// Supported `norm_mode` values:
 /// - `"imagenet"`: `(c/255 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]` (U2Net, Silueta, ISNet, BRIA 2.0)
@@ -387,6 +466,939 @@ pub fn remove_bg_bytes(
         preprocess_ms,
         infer_ms,
         postprocess_ms,
+        encode_ms,
+        total_ms,
+    }
+    (move out_bytes, res)
+}
+
+/// Erodes (negative `shift`) or dilates (positive `shift`) an 8-bit alpha matte via separable 3-tap passes.
+pub fn erode_dilate_alpha(alpha: [u8], w: u32, h: u32, shift: i32) -> Vec<u8> {
+    let n = w.to_u64() * h.to_u64()
+    if n == 0u64 || alpha.len() < n {
+        let empty: Vec<u8> = []
+        return empty
+    }
+    let clamped = if shift < -8i32 {
+        -8i32
+    } else if shift > 8i32 {
+        8i32
+    } else {
+        shift
+    }
+    let cur: Vec<u8> = Vec.with_capacity(n)
+    for i in 0u64..n {
+        cur.push(alpha[i])
+    }
+    if clamped == 0i32 {
+        return cur
+    }
+
+    let is_dilate = clamped > 0i32
+    let steps = if is_dilate { clamped.to_u32() } else { (-clamped).to_u32() }
+    let tmp: Vec<u8> = Vec.filled(n, 0u8)
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+
+    for _step in 0u32..steps {
+        // Horizontal 3-tap pass
+        for y in 0u64..hu {
+            let row = y * wu
+            for x in 0u64..wu {
+                let v = cur[row + x]
+                let best = v
+                if x > 0u64 {
+                    let vl = cur[row + x - 1u64]
+                    if is_dilate {
+                        if vl > best { best = vl }
+                    } else {
+                        if vl < best { best = vl }
+                    }
+                }
+                if x + 1u64 < wu {
+                    let vr = cur[row + x + 1u64]
+                    if is_dilate {
+                        if vr > best { best = vr }
+                    } else {
+                        if vr < best { best = vr }
+                    }
+                }
+                tmp[row + x] = best
+            }
+        }
+        // Vertical 3-tap pass
+        for y in 0u64..hu {
+            let row = y * wu
+            for x in 0u64..wu {
+                let v = tmp[row + x]
+                let best = v
+                if y > 0u64 {
+                    let vu = tmp[(y - 1u64) * wu + x]
+                    if is_dilate {
+                        if vu > best { best = vu }
+                    } else {
+                        if vu < best { best = vu }
+                    }
+                }
+                if y + 1u64 < hu {
+                    let vd = tmp[(y + 1u64) * wu + x]
+                    if is_dilate {
+                        if vd > best { best = vd }
+                    } else {
+                        if vd < best { best = vd }
+                    }
+                }
+                cur[row + x] = best
+            }
+        }
+    }
+    cur
+}
+
+/// Applies a fast 2-pass separable box blur to smooth alpha edges (`radius` clamped to `0..12`).
+pub fn feather_alpha(alpha: [u8], w: u32, h: u32, radius: u32) -> Vec<u8> {
+    let n = w.to_u64() * h.to_u64()
+    if n == 0u64 || alpha.len() < n {
+        let empty: Vec<u8> = []
+        return empty
+    }
+    let rad = if radius > 12u32 { 12u32 } else { radius }
+    let cur: Vec<u8> = Vec.with_capacity(n)
+    for i in 0u64..n {
+        cur.push(alpha[i])
+    }
+    if rad == 0u32 {
+        return cur
+    }
+
+    let r = rad.to_i64()
+    let win = (rad * 2u32 + 1u32).to_u64()
+    let half = win / 2u64
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    let wi = wu.to_i64()
+    let hi = hu.to_i64()
+    let tmp: Vec<u8> = Vec.filled(n, 0u8)
+
+    for _pass in 0u32..2u32 {
+        // Horizontal sliding sum
+        for y in 0u64..hu {
+            let row = y * wu
+            let sum: u64 = 0u64
+            let k: i64 = -r
+            while k <= r {
+                let cx = if k < 0i64 {
+                    0u64
+                } else if k >= wi {
+                    wu - 1u64
+                } else {
+                    k.to_u64()
+                }
+                sum += cur[row + cx].to_u64()
+                k += 1i64
+            }
+            for x in 0u64..wu {
+                tmp[row + x] = ((sum + half) / win).to_u8()
+                let rem_i = x.to_i64() - r
+                let add_i = x.to_i64() + r + 1i64
+                let rx = if rem_i < 0i64 { 0u64 } else { rem_i.to_u64() }
+                let ax = if add_i >= wi { wu - 1u64 } else { add_i.to_u64() }
+                sum = sum + cur[row + ax].to_u64() - cur[row + rx].to_u64()
+            }
+        }
+        // Vertical sliding sum
+        for x in 0u64..wu {
+            let sum: u64 = 0u64
+            let k: i64 = -r
+            while k <= r {
+                let cy = if k < 0i64 {
+                    0u64
+                } else if k >= hi {
+                    hu - 1u64
+                } else {
+                    k.to_u64()
+                }
+                sum += tmp[cy * wu + x].to_u64()
+                k += 1i64
+            }
+            for y in 0u64..hu {
+                cur[y * wu + x] = ((sum + half) / win).to_u8()
+                let rem_i = y.to_i64() - r
+                let add_i = y.to_i64() + r + 1i64
+                let ry = if rem_i < 0i64 { 0u64 } else { rem_i.to_u64() }
+                let ay = if add_i >= hi { hu - 1u64 } else { add_i.to_u64() }
+                sum = sum + tmp[ay * wu + x].to_u64() - tmp[ry * wu + x].to_u64()
+            }
+        }
+    }
+    cur
+}
+
+/// Removes background color spill from semi-transparent edge pixels by pulling foreground color
+/// from nearby opaque pixels (`strength` in `0..100`).
+pub fn decontaminate_edges(rgba: [u8], alpha: [u8], w: u32, h: u32, strength: u8) -> Vec<u8> {
+    let n = w.to_u64() * h.to_u64()
+    let out: Vec<u8> = Vec.with_capacity(n * 4u64)
+    for i in 0u64..(n * 4u64) {
+        out.push(rgba[i])
+    }
+    if strength == 0u8 || n == 0u64 {
+        return out
+    }
+    let s_clamped = if strength > 100u8 { 100u8 } else { strength }
+    let s_norm = s_clamped.to_f64() / 100.0
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    let wi = wu.to_i64()
+    let hi = hu.to_i64()
+
+    for y in 0u64..hu {
+        for x in 0u64..wu {
+            let idx = y * wu + x
+            let a = alpha[idx]
+            if a == 0u8 || a >= 245u8 {
+                continue
+            }
+            let sum_r: u64 = 0u64
+            let sum_g: u64 = 0u64
+            let sum_b: u64 = 0u64
+            let sum_w: u64 = 0u64
+
+            let yi = y.to_i64()
+            let xi = x.to_i64()
+            let dy: i64 = -3i64
+            while dy <= 3i64 {
+                let ny = yi + dy
+                if ny >= 0i64 && ny < hi {
+                    let row = ny.to_u64() * wu
+                    let dx: i64 = -3i64
+                    while dx <= 3i64 {
+                        let nx = xi + dx
+                        if nx >= 0i64 && nx < wi {
+                            let nidx = row + nx.to_u64()
+                            let na = alpha[nidx]
+                            if na >= 235u8 {
+                                let w_px = na.to_u64()
+                                let np = nidx * 4u64
+                                sum_r += rgba[np].to_u64() * w_px
+                                sum_g += rgba[np + 1u64].to_u64() * w_px
+                                sum_b += rgba[np + 2u64].to_u64() * w_px
+                                sum_w += w_px
+                            }
+                        }
+                        dx += 1i64
+                    }
+                }
+                dy += 1i64
+            }
+
+            if sum_w == 0u64 {
+                // Fallback wider sparse search
+                let dy2: i64 = -6i64
+                while dy2 <= 6i64 {
+                    let ny = yi + dy2
+                    if ny >= 0i64 && ny < hi {
+                        let row = ny.to_u64() * wu
+                        let dx2: i64 = -6i64
+                        while dx2 <= 6i64 {
+                            let nx = xi + dx2
+                            if nx >= 0i64 && nx < wi {
+                                let nidx = row + nx.to_u64()
+                                let na = alpha[nidx]
+                                if na >= 220u8 {
+                                    let w_px = na.to_u64()
+                                    let np = nidx * 4u64
+                                    sum_r += rgba[np].to_u64() * w_px
+                                    sum_g += rgba[np + 1u64].to_u64() * w_px
+                                    sum_b += rgba[np + 2u64].to_u64() * w_px
+                                    sum_w += w_px
+                                }
+                            }
+                            dx2 += 2i64
+                        }
+                    }
+                    dy2 += 2i64
+                }
+            }
+
+            if sum_w > 0u64 {
+                let fg_r = (sum_r / sum_w).to_f64()
+                let fg_g = (sum_g / sum_w).to_f64()
+                let fg_b = (sum_b / sum_w).to_f64()
+                let blend = s_norm * (1.0 - a.to_f64() / 255.0)
+                let p = idx * 4u64
+                let nr = rgba[p].to_f64() * (1.0 - blend) + fg_r * blend
+                let ng = rgba[p + 1u64].to_f64() * (1.0 - blend) + fg_g * blend
+                let nb = rgba[p + 2u64].to_f64() * (1.0 - blend) + fg_b * blend
+                out[p] = (if nr < 0.0 { 0.0 } else if nr > 255.0 { 255.0 } else { nr + 0.5 }).to_u8()
+                out[p + 1u64] = (if ng < 0.0 { 0.0 } else if ng > 255.0 { 255.0 } else { ng + 0.5 }).to_u8()
+                out[p + 2u64] = (if nb < 0.0 { 0.0 } else if nb > 255.0 { 255.0 } else { nb + 0.5 }).to_u8()
+            }
+        }
+    }
+    out
+}
+
+/// Finds the tight bounding box `(x, y, w, h)` of pixels with `alpha >= min_alpha`.
+pub fn find_alpha_bbox(alpha: [u8], w: u32, h: u32, min_alpha: u8) -> Option<(u32, u32, u32, u32)> {
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    if wu == 0u64 || hu == 0u64 || alpha.len() < wu * hu {
+        return .None
+    }
+    let min_x = w
+    let min_y = h
+    let max_x: u32 = 0u32
+    let max_y: u32 = 0u32
+    let found = false
+
+    for y in 0u32..h {
+        let row = y.to_u64() * wu
+        for x in 0u32..w {
+            if alpha[row + x.to_u64()] >= min_alpha {
+                if !found {
+                    min_x = x
+                    max_x = x
+                    min_y = y
+                    max_y = y
+                    found = true
+                } else {
+                    if x < min_x { min_x = x }
+                    if x > max_x { max_x = x }
+                    if y < min_y { min_y = y }
+                    if y > max_y { max_y = y }
+                }
+            }
+        }
+    }
+    if !found {
+        return .None
+    }
+    .Some((min_x, min_y, max_x - min_x + 1u32, max_y - min_y + 1u32))
+}
+
+/// Porter-Duff straight-alpha `src over dst` pixel blend.
+priv fn blend_pixel_over(
+    dst_r: u8,
+    dst_g: u8,
+    dst_b: u8,
+    dst_a: u8,
+    src_r: u8,
+    src_g: u8,
+    src_b: u8,
+    src_a: u8,
+) -> (u8, u8, u8, u8) {
+    if src_a == 0u8 {
+        return (dst_r, dst_g, dst_b, dst_a)
+    }
+    if src_a == 255u8 || dst_a == 0u8 {
+        return (src_r, src_g, src_b, src_a)
+    }
+    let sa = src_a.to_u32()
+    let da = dst_a.to_u32()
+    let inv_sa = 255u32 - sa
+    let da_term = (da * inv_sa + 127u32) / 255u32
+    let out_a = sa + da_term
+    if out_a == 0u32 {
+        return (0u8, 0u8, 0u8, 0u8)
+    }
+    let out_r = (src_r.to_u32() * sa + dst_r.to_u32() * da_term + out_a / 2u32) / out_a
+    let out_g = (src_g.to_u32() * sa + dst_g.to_u32() * da_term + out_a / 2u32) / out_a
+    let out_b = (src_b.to_u32() * sa + dst_b.to_u32() * da_term + out_a / 2u32) / out_a
+    (
+        if out_r > 255u32 { 255u8 } else { out_r.to_u8() },
+        if out_g > 255u32 { 255u8 } else { out_g.to_u8() },
+        if out_b > 255u32 { 255u8 } else { out_b.to_u8() },
+        if out_a > 255u32 { 255u8 } else { out_a.to_u8() },
+    )
+}
+
+/// Applies a decoupled outer sticker stroke around a transparent RGBA subject.
+/// Expands the image by `pad = stroke_px` on each side so the stroke is never clipped.
+pub fn apply_outer_stroke(fg: image.Image, stroke_px: u32, stroke_hex: str) -> image.Image fails { CoreError } {
+    let spx = if stroke_px > 32u32 { 32u32 } else { stroke_px }
+    if spx == 0u32 {
+        return image.Image { w: fg.w, h: fg.h, pixels: fg.pixels.clone() }
+    }
+    let rgb = parse_hex_rgb(if stroke_hex.trim().is_empty() { "#ffffff" } else { stroke_hex })?
+    let sr = ((rgb >> 16u32) & 0xFFu32).to_u8()
+    let sg = ((rgb >> 8u32) & 0xFFu32).to_u8()
+    let sb = (rgb & 0xFFu32).to_u8()
+
+    let pad = spx + 1u32
+    let nw = fg.w + pad * 2u32
+    let nh = fg.h + pad * 2u32
+    let n = nw.to_u64() * nh.to_u64()
+    let padded_alpha: Vec<u8> = Vec.filled(n, 0u8)
+    let wu = nw.to_u64()
+    let fw = fg.w.to_u64()
+
+    for y in 0u32..fg.h {
+        let dst_row = (y + pad).to_u64() * wu
+        let src_row = y.to_u64() * fw
+        for x in 0u32..fg.w {
+            padded_alpha[dst_row + (x + pad).to_u64()] = fg.pixels[(src_row + x.to_u64()) * 4u64 + 3u64]
+        }
+    }
+
+    // Iterative dilation in chunks of up to 8px, followed by 1px anti-alias feather
+    let dilated = move padded_alpha
+    let rem = spx
+    while rem > 0u32 {
+        let step = if rem > 8u32 { 8u32 } else { rem }
+        dilated = erode_dilate_alpha(dilated.view_of(), nw, nh, step.to_i32())
+        rem -= step
+    }
+    let stroke_alpha = feather_alpha(dilated.view_of(), nw, nh, 1u32)
+
+    let out_px: Vec<u8> = Vec.with_capacity(n * 4u64)
+    for i in 0u64..n {
+        let sa = stroke_alpha[i]
+        if sa > 0u8 {
+            out_px.push(sr)
+            out_px.push(sg)
+            out_px.push(sb)
+            out_px.push(sa)
+        } else {
+            out_px.push(0u8)
+            out_px.push(0u8)
+            out_px.push(0u8)
+            out_px.push(0u8)
+        }
+    }
+
+    // Composite original subject over stroke layer
+    for y in 0u32..fg.h {
+        let dst_row = (y + pad).to_u64() * wu
+        let src_row = y.to_u64() * fw
+        for x in 0u32..fg.w {
+            let dp = (dst_row + (x + pad).to_u64()) * 4u64
+            let sp = (src_row + x.to_u64()) * 4u64
+            let (nr, ng, nb, na) = blend_pixel_over(
+                out_px[dp],
+                out_px[dp + 1u64],
+                out_px[dp + 2u64],
+                out_px[dp + 3u64],
+                fg.pixels[sp],
+                fg.pixels[sp + 1u64],
+                fg.pixels[sp + 2u64],
+                fg.pixels[sp + 3u64],
+            )
+            out_px[dp] = nr
+            out_px[dp + 1u64] = ng
+            out_px[dp + 2u64] = nb
+            out_px[dp + 3u64] = na
+        }
+    }
+    image.Image { w: nw, h: nh, pixels: move out_px }
+}
+
+/// Renders a dual-layer elliptical ground contact shadow under the subject rectangle onto `canvas`.
+priv fn draw_contact_shadow(
+    mut canvas_px: [u8],
+    cw: u32,
+    ch: u32,
+    subj_x: u32,
+    subj_y: u32,
+    subj_w: u32,
+    subj_h: u32,
+    strength: u8,
+) {
+    if strength == 0u8 || subj_w == 0u32 || subj_h == 0u32 || cw == 0u32 || ch == 0u32 {
+        return
+    }
+    let s = (if strength > 100u8 { 100u8 } else { strength }).to_f64() / 100.0
+    let cx = subj_x.to_f64() + subj_w.to_f64() * 0.5
+    let cy_raw = subj_y.to_f64() + subj_h.to_f64() * 0.985
+    let cy = if cy_raw >= ch.to_f64() - 1.0 { ch.to_f64() - 1.0 } else { cy_raw }
+
+    let rx1_raw = subj_w.to_f64() * 0.34
+    let rx1 = if rx1_raw < 2.0 { 2.0 } else { rx1_raw }
+    let ry1_raw = subj_h.to_f64() * 0.032
+    let ry1 = if ry1_raw < 2.0 { 2.0 } else { ry1_raw }
+
+    let rx2_raw = subj_w.to_f64() * 0.48
+    let rx2 = if rx2_raw < 3.0 { 3.0 } else { rx2_raw }
+    let ry2_raw = subj_h.to_f64() * 0.068
+    let ry2 = if ry2_raw < 4.0 { 4.0 } else { ry2_raw }
+
+    let y0_f = cy - ry2
+    let y1_f = cy + ry2
+    let x0_f = cx - rx2
+    let x1_f = cx + rx2
+    let y0 = if y0_f < 0.0 { 0u32 } else { y0_f.to_u32() }
+    let y1 = if y1_f >= ch.to_f64() { ch - 1u32 } else { y1_f.to_u32() }
+    let x0 = if x0_f < 0.0 { 0u32 } else { x0_f.to_u32() }
+    let x1 = if x1_f >= cw.to_f64() { cw - 1u32 } else { x1_f.to_u32() }
+
+    let wu = cw.to_u64()
+    for y in y0..(y1 + 1u32) {
+        let dy = y.to_f64() - cy
+        let dy1 = dy / ry1
+        let dy2 = dy / ry2
+        let row = y.to_u64() * wu
+        for x in x0..(x1 + 1u32) {
+            let dx = x.to_f64() - cx
+            let d2_sq = (dx / rx2) * (dx / rx2) + dy2 * dy2
+            if d2_sq >= 1.0 {
+                continue
+            }
+            let amb_t = 1.0 - d2_sq
+            let amb = amb_t * amb_t * 0.16 * s
+
+            let d1_sq = (dx / rx1) * (dx / rx1) + dy1 * dy1
+            let core = if d1_sq < 1.0 {
+                let ct = 1.0 - d1_sq
+                ct * ct * 0.30 * s
+            } else {
+                0.0
+            }
+
+            let alpha_f = (amb + core) * 255.0
+            let sa = if alpha_f <= 0.5 {
+                0u8
+            } else if alpha_f > 220.0 {
+                220u8
+            } else {
+                (alpha_f + 0.5).to_u8()
+            }
+            if sa > 0u8 {
+                let p = (row + x.to_u64()) * 4u64
+                let (nr, ng, nb, na) = blend_pixel_over(
+                    canvas_px[p],
+                    canvas_px[p + 1u64],
+                    canvas_px[p + 2u64],
+                    canvas_px[p + 3u64],
+                    14u8,
+                    16u8,
+                    22u8,
+                    sa,
+                )
+                canvas_px[p] = nr
+                canvas_px[p + 1u64] = ng
+                canvas_px[p + 2u64] = nb
+                canvas_px[p + 3u64] = na
+            }
+        }
+    }
+}
+
+/// Stage 1 of two-stage cutout: runs ONNX inference once and returns an upsampled 8-bit grayscale mask PNG.
+pub fn infer_mask_bytes(
+    model_path: str,
+    img_bytes: [u8],
+    opts: MaskInferOptions,
+) -> (Vec<u8>, MaskInferResult) needs { OrtFfi } fails { CoreError } {
+    let t_total = std.perf.now_ns()
+    if OrtFfi.jort_is_initialized() == 0i32 {
+        fail CoreError.OrtNotInitialized
+    }
+
+    let t0 = std.perf.now_ns()
+    let src = image.decode(img_bytes, image.Caps.default()) catch {
+        e => fail image_error_to_core(e)
+    }
+    let decode_ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0
+    let orig_w = src.w
+    let orig_h = src.h
+
+    let threads = if opts.threads > 0i32 { opts.threads } else { 4i32 }
+    let (meta_w, meta_h, is_nhwc, _ep0) = warmup_session(model_path, threads, opts.use_gpu)?
+    let fallback_spec = find_model_spec(model_path)
+    let model_w = if meta_w > 0u32 {
+        meta_w
+    } else if fallback_spec is .Some(s) {
+        s.width
+    } else {
+        320u32
+    }
+    let model_h = if meta_h > 0u32 {
+        meta_h
+    } else if fallback_spec is .Some(s) {
+        s.height
+    } else {
+        320u32
+    }
+    let norm_mode = resolve_norm_mode(model_path, opts.norm_mode)
+
+    let t1 = std.perf.now_ns()
+    let resized = image.resample(src, model_w, model_h, .Lanczos) catch {
+        e => fail image_error_to_core(e)
+    }
+    let tensor_in = preprocess_pixels(resized.pixels.view_of(), model_w, model_h, norm_mode, is_nhwc)?
+    let preprocess_ms = (std.perf.now_ns() - t1).to_f64() / 1000000.0
+
+    let t2 = std.perf.now_ns()
+    let max_out_elems = model_w.to_u64() * model_h.to_u64()
+    let mask_f32: Vec<f32> = Vec.filled(max_out_elems, 0.0f32)
+    let out_info: Vec<i32> = Vec.filled(3u64, 0i32)
+    let got: i64 = 0i64
+    provide { std.mem.Arena } {
+        let c_model = std.ffi.CStr.from_str(model_path) catch {
+            std.Malformed { .. } => fail CoreError.InvalidArgument { message: "model_path contains NUL byte" }
+        }
+        got = OrtFfi.jort_run_image(
+            c_model,
+            threads,
+            if opts.use_gpu { 1i32 } else { 0i32 },
+            tensor_in.view_of(),
+            model_h.to_i64(),
+            model_w.to_i64(),
+            if is_nhwc { 1i32 } else { 0i32 },
+            mut mask_f32.items.slice_mut(0u64, max_out_elems),
+            mut out_info.items.slice_mut(0u64, 3u64),
+        )
+    }
+    let infer_ms = (std.perf.now_ns() - t2).to_f64() / 1000000.0
+    if got <= 0i64 {
+        fail CoreError.OrtInference { code: got }
+    }
+
+    let out_mask_w = if out_info[0] > 0i32 { out_info[0].to_u32() } else { model_w }
+    let out_mask_h = if out_info[1] > 0i32 { out_info[1].to_u32() } else { model_h }
+    let active_ep = ep_name(out_info[2])
+
+    let t3 = std.perf.now_ns()
+    let mask_count = got.to_u64()
+    let mask_u8 = normalize_mask_to_u8(mask_f32.slice(0u64, mask_count).view_of(), 0u8)
+    let mask_rgba_px: Vec<u8> = Vec.with_capacity(mask_u8.len() * 4u64)
+    for m in mask_u8 {
+        mask_rgba_px.push(m)
+        mask_rgba_px.push(m)
+        mask_rgba_px.push(m)
+        mask_rgba_px.push(255u8)
+    }
+    let mask_small = image.Image { w: out_mask_w, h: out_mask_h, pixels: move mask_rgba_px }
+    let mask_full = if out_mask_w != orig_w || out_mask_h != orig_h {
+        image.resample(mask_small, orig_w, orig_h, .Lanczos) catch {
+            e => fail image_error_to_core(e)
+        }
+    } else {
+        move mask_small
+    }
+    let mask_png = image.png_encode(mask_full) catch {
+        e => fail image_error_to_core(e)
+    }
+    let mask_ms = (std.perf.now_ns() - t3).to_f64() / 1000000.0
+    let total_ms = (std.perf.now_ns() - t_total).to_f64() / 1000000.0
+
+    let res = MaskInferResult {
+        orig_w,
+        orig_h,
+        model_w,
+        model_h,
+        active_ep,
+        norm_mode,
+        decode_ms,
+        preprocess_ms,
+        infer_ms,
+        mask_ms,
+        total_ms,
+    }
+    (move mask_png, res)
+}
+
+/// Stage 2 of two-stage cutout: pure-CPU high-speed recomposition from cached alpha mask + original image.
+/// Supports edge decontamination, shrink/expand, feathering, alpha-mask preview, Trim, smart e-commerce
+/// canvas framing (`subject_scale`, `align`), contact shadow, outer sticker stroke, solid bg, and target byte budget.
+pub fn compose_cutout_bytes(
+    src_bytes: [u8],
+    mask_bytes: [u8],
+    opts: ComposeCutoutOptions,
+) -> (Vec<u8>, ComposeCutoutResult) fails { CoreError } {
+    let t_total = std.perf.now_ns()
+    let t_comp = std.perf.now_ns()
+
+    let src = image.decode(src_bytes, image.Caps.default()) catch {
+        e => fail image_error_to_core(e)
+    }
+    let mask_raw = image.decode(mask_bytes, image.Caps.default()) catch {
+        e => fail image_error_to_core(e)
+    }
+    let orig_w = src.w
+    let orig_h = src.h
+    let mask_img = if mask_raw.w != orig_w || mask_raw.h != orig_h {
+        image.resample(mask_raw, orig_w, orig_h, .Lanczos) catch {
+            e => fail image_error_to_core(e)
+        }
+    } else {
+        move mask_raw
+    }
+
+    let px_count = orig_w.to_u64() * orig_h.to_u64()
+    let alpha: Vec<u8> = Vec.with_capacity(px_count)
+    for i in 0u64..px_count {
+        let raw_a = mask_img.pixels[i * 4u64]
+        if opts.alpha_threshold > 0u8 {
+            alpha.push(if raw_a >= opts.alpha_threshold { 255u8 } else { 0u8 })
+        } else {
+            alpha.push(raw_a)
+        }
+    }
+
+    if opts.edge_shift != 0i32 {
+        alpha = erode_dilate_alpha(alpha.view_of(), orig_w, orig_h, opts.edge_shift)
+    }
+    if opts.edge_feather > 0u32 {
+        alpha = feather_alpha(alpha.view_of(), orig_w, orig_h, opts.edge_feather)
+    }
+
+    let fg_count: u64 = 0u64
+    for i in 0u64..px_count {
+        if alpha[i] >= 128u8 {
+            fg_count += 1u64
+        }
+    }
+    let fg_ratio = if px_count > 0u64 {
+        fg_count.to_f64() / px_count.to_f64()
+    } else {
+        0.0
+    }
+
+    // Mask-only mode: return grayscale alpha mask directly
+    if opts.mask_only {
+        let mpx: Vec<u8> = Vec.with_capacity(px_count * 4u64)
+        for i in 0u64..px_count {
+            let a = alpha[i]
+            mpx.push(a)
+            mpx.push(a)
+            mpx.push(a)
+            mpx.push(255u8)
+        }
+        let mask_out_img = image.Image { w: orig_w, h: orig_h, pixels: move mpx }
+        let compose_ms = (std.perf.now_ns() - t_comp).to_f64() / 1000000.0
+        let t_enc = std.perf.now_ns()
+        let (out_bytes, canon_fmt, used_quality, hit_budget) = encode_image_bytes_ext(
+            mask_out_img,
+            opts.output_format,
+            opts.quality,
+            "#000000",
+            opts.max_bytes,
+            false,
+        )?
+        let out_len = out_bytes.len()
+        let encode_ms = (std.perf.now_ns() - t_enc).to_f64() / 1000000.0
+        let total_ms = (std.perf.now_ns() - t_total).to_f64() / 1000000.0
+        let res = ComposeCutoutResult {
+            orig_w,
+            orig_h,
+            out_w: orig_w,
+            out_h: orig_h,
+            out_bytes: out_len,
+            output_format: canon_fmt,
+            fg_ratio,
+            used_quality,
+            hit_budget,
+            compose_ms,
+            encode_ms,
+            total_ms,
+        }
+        return (move out_bytes, res)
+    }
+
+    // Decontaminate edge RGB spill before forming foreground RGBA
+    let rgb_src = if opts.decontaminate > 0u8 {
+        decontaminate_edges(src.pixels.view_of(), alpha.view_of(), orig_w, orig_h, opts.decontaminate)
+    } else {
+        src.pixels.clone()
+    }
+
+    let fg_px: Vec<u8> = Vec.with_capacity(px_count * 4u64)
+    for i in 0u64..px_count {
+        let p = i * 4u64
+        fg_px.push(rgb_src[p])
+        fg_px.push(rgb_src[p + 1u64])
+        fg_px.push(rgb_src[p + 2u64])
+        fg_px.push(alpha[i])
+    }
+    let fg_img = image.Image { w: orig_w, h: orig_h, pixels: move fg_px }
+
+    let has_canvas = opts.canvas_w > 0u32 && opts.canvas_h > 0u32
+    let bbox_opt = find_alpha_bbox(alpha.view_of(), orig_w, orig_h, 8u8)
+
+    // Trim transparent margins when trim or smart canvas framing is enabled
+    let trimmed = if opts.trim || has_canvas {
+        match bbox_opt {
+            .Some((bx, by, bw, bh)) => crop_rgba(fg_img, bx, by, bw, bh)?
+            .None => move fg_img
+        }
+    } else {
+        move fg_img
+    }
+
+    // Apply decoupled outer sticker stroke if requested
+    let subject = if opts.stroke_px > 0u32 {
+        apply_outer_stroke(trimmed, opts.stroke_px, opts.stroke_hex)?
+    } else {
+        move trimmed
+    }
+
+    let out_w = if has_canvas { opts.canvas_w } else { subject.w }
+    let out_h = if has_canvas { opts.canvas_h } else { subject.h }
+
+    let placed = if has_canvas {
+        let scale = if opts.subject_scale < 0.1 {
+            0.1
+        } else if opts.subject_scale > 1.0 {
+            1.0
+        } else {
+            opts.subject_scale
+        }
+        let max_w_f = out_w.to_f64() * scale
+        let max_h_f = out_h.to_f64() * scale
+        let max_w = if max_w_f < 1.0 { 1u32 } else { (max_w_f + 0.5).to_u32() }
+        let max_h = if max_h_f < 1.0 { 1u32 } else { (max_h_f + 0.5).to_u32() }
+        let plan = compute_resize_plan(subject.w, subject.h, max_w, max_h, "contain")?
+        if plan.scale_w != subject.w || plan.scale_h != subject.h {
+            image.resample(subject, plan.scale_w, plan.scale_h, .Lanczos) catch {
+                e => fail image_error_to_core(e)
+            }
+        } else {
+            move subject
+        }
+    } else {
+        move subject
+    }
+
+    let dst_x = if out_w > placed.w { (out_w - placed.w) / 2u32 } else { 0u32 }
+    let dst_y = if has_canvas && out_h > placed.h {
+        let align_lower = ascii_lower(opts.align.trim())
+        if align_lower == "bottom" {
+            let scale = if opts.subject_scale < 0.1 {
+                0.1
+            } else if opts.subject_scale > 1.0 {
+                1.0
+            } else {
+                opts.subject_scale
+            }
+            let margin_f = (1.0 - scale) * 0.45 * out_h.to_f64()
+            let margin = if margin_f < 4.0 { 4u32 } else { (margin_f + 0.5).to_u32() }
+            if out_h > placed.h + margin {
+                out_h - placed.h - margin
+            } else {
+                (out_h - placed.h) / 2u32
+            }
+        } else {
+            (out_h - placed.h) / 2u32
+        }
+    } else if out_h > placed.h {
+        (out_h - placed.h) / 2u32
+    } else {
+        0u32
+    }
+
+    // Initialize output canvas (solid background or transparent)
+    let has_bg = !opts.bg_hex.trim().is_empty()
+    let bg_r: u8 = 0u8
+    let bg_g: u8 = 0u8
+    let bg_b: u8 = 0u8
+    let bg_a: u8 = 0u8
+    if has_bg {
+        let rgb = parse_hex_rgb(opts.bg_hex)?
+        bg_r = ((rgb >> 16u32) & 0xFFu32).to_u8()
+        bg_g = ((rgb >> 8u32) & 0xFFu32).to_u8()
+        bg_b = (rgb & 0xFFu32).to_u8()
+        bg_a = 255u8
+    }
+
+    let out_n = out_w.to_u64() * out_h.to_u64()
+    let canvas_px: Vec<u8> = Vec.with_capacity(out_n * 4u64)
+    for _ in 0u64..out_n {
+        canvas_px.push(bg_r)
+        canvas_px.push(bg_g)
+        canvas_px.push(bg_b)
+        canvas_px.push(bg_a)
+    }
+
+    // Draw ground contact shadow behind subject
+    if opts.shadow_opacity > 0u8 {
+        if has_canvas || opts.trim {
+            draw_contact_shadow(
+                mut canvas_px.items.slice_mut(0u64, out_n * 4u64),
+                out_w,
+                out_h,
+                dst_x,
+                dst_y,
+                placed.w,
+                placed.h,
+                opts.shadow_opacity,
+            )
+        } else if bbox_opt is .Some((bx, by, bw, bh)) {
+            draw_contact_shadow(
+                mut canvas_px.items.slice_mut(0u64, out_n * 4u64),
+                out_w,
+                out_h,
+                bx,
+                by,
+                bw,
+                bh,
+                opts.shadow_opacity,
+            )
+        }
+    }
+
+    // Composite subject over canvas
+    let out_wu = out_w.to_u64()
+    let pl_wu = placed.w.to_u64()
+    for y in 0u32..placed.h {
+        let cy = dst_y + y
+        if cy >= out_h {
+            continue
+        }
+        let dst_row = cy.to_u64() * out_wu
+        let src_row = y.to_u64() * pl_wu
+        for x in 0u32..placed.w {
+            let cx = dst_x + x
+            if cx >= out_w {
+                continue
+            }
+            let dp = (dst_row + cx.to_u64()) * 4u64
+            let sp = (src_row + x.to_u64()) * 4u64
+            let (nr, ng, nb, na) = blend_pixel_over(
+                canvas_px[dp],
+                canvas_px[dp + 1u64],
+                canvas_px[dp + 2u64],
+                canvas_px[dp + 3u64],
+                placed.pixels[sp],
+                placed.pixels[sp + 1u64],
+                placed.pixels[sp + 2u64],
+                placed.pixels[sp + 3u64],
+            )
+            canvas_px[dp] = nr
+            canvas_px[dp + 1u64] = ng
+            canvas_px[dp + 2u64] = nb
+            canvas_px[dp + 3u64] = na
+        }
+    }
+
+    let out_img = image.Image { w: out_w, h: out_h, pixels: move canvas_px }
+    let compose_ms = (std.perf.now_ns() - t_comp).to_f64() / 1000000.0
+
+    let t_enc = std.perf.now_ns()
+    let encode_bg = if has_bg { opts.bg_hex } else { "#ffffff" }
+    let (out_bytes, canon_fmt, used_quality, hit_budget) = encode_image_bytes_ext(
+        out_img,
+        opts.output_format,
+        opts.quality,
+        encode_bg,
+        opts.max_bytes,
+        false,
+    )?
+    let out_len = out_bytes.len()
+    let encode_ms = (std.perf.now_ns() - t_enc).to_f64() / 1000000.0
+    let total_ms = (std.perf.now_ns() - t_total).to_f64() / 1000000.0
+
+    let res = ComposeCutoutResult {
+        orig_w,
+        orig_h,
+        out_w,
+        out_h,
+        out_bytes: out_len,
+        output_format: canon_fmt,
+        fg_ratio,
+        used_quality,
+        hit_budget,
+        compose_ms,
         encode_ms,
         total_ms,
     }

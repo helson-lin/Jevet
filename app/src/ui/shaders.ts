@@ -162,3 +162,28 @@ fn shade(uv: vec2f) -> vec4f {
   return out_col;
 }
 `;
+
+/**
+ * Crisp 10px studio canvas grid / transparency checkerboard shader (dark & light themes).
+ */
+export const CHECKERBOARD_DARK_WGSL = /* wgsl */ `
+fn shade(uv: vec2f) -> vec4f {
+  let px = uv * nsh.size;
+  let cell = floor(px / 10.0);
+  let parity = (u32(cell.x) + u32(cell.y)) & 1u;
+  let a = vec3f(0.125, 0.130, 0.152); // #202127
+  let b = vec3f(0.094, 0.098, 0.116); // #18191e
+  return vec4f(select(b, a, parity == 0u), 1.0);
+}
+`;
+
+export const CHECKERBOARD_LIGHT_WGSL = /* wgsl */ `
+fn shade(uv: vec2f) -> vec4f {
+  let px = uv * nsh.size;
+  let cell = floor(px / 10.0);
+  let parity = (u32(cell.x) + u32(cell.y)) & 1u;
+  let a = vec3f(0.894, 0.900, 0.918); // #e4e6ea
+  let b = vec3f(0.949, 0.953, 0.965); // #f2f3f6
+  return vec4f(select(b, a, parity == 0u), 1.0);
+}
+`;

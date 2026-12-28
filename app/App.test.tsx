@@ -79,6 +79,8 @@ function stubbedModules(activeEp = "coreml") {
         outBytes: 42_100,
         format: "jpeg",
         elapsedMs: 11.4,
+        usedQuality: 85,
+        hitBudget: true,
       }),
       "JeveCore.removeBgFile": async () => ({
         origW: 1000,
@@ -97,6 +99,40 @@ function stubbedModules(activeEp = "coreml") {
         encodeMs: 50.6,
         totalMs: 194.9,
       }),
+      "JeveCore.inferMaskFile": async () => ({
+        origW: 1000,
+        origH: 667,
+        modelW: 320,
+        modelH: 320,
+        activeEp,
+        normMode: "imagenet",
+        decodeMs: 9.2,
+        preprocessMs: 4.1,
+        inferMs: 85.0,
+        maskMs: 6.4,
+        totalMs: 104.7,
+      }),
+      "JeveCore.composeCutoutFile": async () => ({
+        origW: 1000,
+        origH: 667,
+        outW: 1000,
+        outH: 667,
+        outBytes: 420_000,
+        outputFormat: "png",
+        fgRatio: 0.28,
+        usedQuality: 95,
+        hitBudget: false,
+        composeMs: 12.0,
+        encodeMs: 18.5,
+        totalMs: 30.5,
+      }),
+      "JeveCore.expandInputPaths": async (paths: string[]) =>
+        paths.map((p) => ({ path: p, relativeDir: "" })),
+      "JeveCore.resolveUniquePath": (p: string) => p,
+      "JeveCore.fileExists": () => false,
+      "JeveCore.revealInFolder": async () => true,
+      "JeveCore.readClipboardImage": async () => null,
+      "JeveCore.copyImageToClipboard": async () => true,
     },
   };
 }
@@ -119,7 +155,6 @@ test("switches tools, opens Settings 3 tabs (General / AI Models / Engine & Core
 
   // 1. Default workspace is Cutout in Chinese
   await app.waitFor("Foldjay");
-  await app.waitFor("叠羽");
   await app.waitFor("智能抠图");
   await app.waitFor("拖入图片即可开始");
 
@@ -251,19 +286,17 @@ for (const { width, caption, locale, choose, first, last, more, toggle, reset } 
       const dimensions = app.layout("1000 × 667 px")!;
       const tabsStart = app.layout(first)!;
       const tabsEnd = app.layout(last)!;
-      const add = app.layout("header-add")!;
+      const inspToggle = app.layout("id:inspector-toggle")!;
       const menu = app.layout(more)!;
       expect(dimensions.x + dimensions.width).toBeLessThanOrEqual(tabsStart.x);
-      expect(tabsEnd.x + tabsEnd.width).toBeLessThanOrEqual(add.x);
-      expect(add.x + add.width).toBeLessThanOrEqual(menu.x);
+      expect(tabsEnd.x + tabsEnd.width).toBeLessThanOrEqual(inspToggle.x);
+      expect(inspToggle.x + inspToggle.width).toBeLessThanOrEqual(menu.x);
       expect(menu.x + menu.width).toBeLessThanOrEqual(width - (caption || 138) - 12);
-      expect(Math.abs(centerY(add) - 28)).toBeLessThanOrEqual(1);
+      expect(Math.abs(centerY(inspToggle) - 28)).toBeLessThanOrEqual(1);
       expect(Math.abs(centerY(menu) - 28)).toBeLessThanOrEqual(1);
     };
 
     checkHeader();
-    await app.press("header-add");
-    expect(picks).toBe(2);
     await app.press(toggle);
     checkHeader();
     await app.press(more);
@@ -295,7 +328,7 @@ test("Windows prefers DirectML and reports a CPU fallback only after inference",
   const cutoutPaths: string[] = [];
   const stubs = stubbedModules("cpu");
   const baseProbe = stubs["jevet-native"]["JeveCore.probeImage"];
-  const baseRemoveBg = stubs["jevet-native"]["JeveCore.removeBgFile"];
+  const baseInferMask = stubs["jevet-native"]["JeveCore.inferMaskFile"];
   const app = await open("./App.tsx", {
     width: 1160,
     height: 760,
@@ -308,9 +341,9 @@ test("Windows prefers DirectML and reports a CPU fallback only after inference",
           probedPaths.push(inPath);
           return baseProbe();
         },
-        "JeveCore.removeBgFile": async (modelPath: string, inPath: string) => {
+        "JeveCore.inferMaskFile": async (_modelPath: string, inPath: string) => {
           cutoutPaths.push(inPath);
-          return baseRemoveBg();
+          return baseInferMask();
         },
       },
     },
@@ -374,3 +407,421 @@ for (const [saved, expected] of [
     expect(app.texts().join(" ")).not.toMatch(/CoreML|CUDA/);
   });
 }
+
+test("resize pixel input supports clearing, live aspect lock, over-limit HUD, clamping, and HUD reset", async () => {
+  const app = await open("./App.tsx", {
+    width: 1160,
+    height: 760,
+    platform: "macos",
+    storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale: "zh-CN" }) },
+    modules: stubbedModules(),
+  });
+
+  await app.dropFiles("拖入图片即可开始", ["file:///Users/lin/photo.png"]);
+  await app.waitFor("1000 × 667 px");
+  await app.press("调整尺寸");
+
+  expect(app.value("id:resize-width-input")).toBe("1000");
+  expect(app.value("id:resize-height-input")).toBe("667");
+
+  // Clearing width stays empty while editing instead of snapping back to the old value
+  await app.clear("id:resize-width-input");
+  expect(app.value("id:resize-width-input")).toBe("");
+
+  // Typing new width live-updates locked height and stage HUD pill
+  await app.type("id:resize-width-input", "500");
+  expect(app.value("id:resize-width-input")).toBe("500");
+  expect(app.value("id:resize-height-input")).toBe("334");
+  await app.waitFor("id:resize-stage-badge");
+  await app.waitFor("500 × 334 px");
+  await app.submit("id:resize-width-input");
+  expect(app.value("id:resize-width-input")).toBe("500");
+
+  // Submitting an empty input reverts cleanly to the last valid dimension
+  await app.clear("id:resize-width-input");
+  expect(app.value("id:resize-width-input")).toBe("");
+  await app.submit("id:resize-width-input");
+  expect(app.value("id:resize-width-input")).toBe("500");
+
+  // Exceeding 16,384 px shows inline HUD limit notice while typing, then clamps on commit
+  await app.clear("id:resize-height-input");
+  await app.type("id:resize-height-input", "20000");
+  await app.waitFor("上限 16,384 px");
+  await app.submit("id:resize-height-input");
+  await app.waitFor("最长边限制为 16,384 px");
+  expect(app.value("id:resize-width-input")).toBe("16384");
+  expect(app.value("id:resize-height-input")).toBe("10928");
+
+  // Quick reset button inside Stage HUD restores original dimensions
+  await app.press("id:resize-reset-btn");
+  expect(app.value("id:resize-width-input")).toBe("1000");
+  expect(app.value("id:resize-height-input")).toBe("667");
+});
+
+test("unlocked resize defaults to cover with WYSIWYG previews, persistent presets, W↔H swap, and fit export", async () => {
+  const calls: Array<{
+    width?: number | null;
+    height?: number | null;
+    fit?: string | null;
+    format?: string | null;
+  }> = [];
+  const stubs = stubbedModules();
+  const app = await open("./App.tsx", {
+    width: 1160,
+    height: 760,
+    platform: "macos",
+    storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale: "zh-CN" }) },
+    modules: {
+      ...stubs,
+      "jevet-native": {
+        ...stubs["jevet-native"],
+        "JeveCore.compressFile": async (
+          _inPath: string,
+          _outPath: string,
+          opts: { width?: number | null; height?: number | null; fit?: string | null; format?: string | null },
+        ) => {
+          calls.push({ width: opts.width, height: opts.height, fit: opts.fit, format: opts.format });
+          return {
+            origW: 1000,
+            origH: 667,
+            outW: opts.width ?? 1000,
+            outH: opts.height ?? 667,
+            origBytes: 138_435,
+            outBytes: 42_100,
+            format: opts.format ?? "jpeg",
+            elapsedMs: 9.2,
+          };
+        },
+      },
+    },
+  });
+
+  await app.dropFiles("拖入图片即可开始", ["file:///Users/lin/photo.jpg"]);
+  await app.waitFor("1000 × 667 px");
+  await app.press("调整尺寸");
+
+  // Unlock aspect ratio -> default fit is cover, Presets button stays visible!
+  await app.press("id:resize-lock-toggle");
+  expect(app.shows("id:resize-presets-btn")).toBe(true);
+
+  await app.clear("id:resize-width-input");
+  await app.type("id:resize-width-input", "500");
+  await app.submit("id:resize-width-input");
+  await app.clear("id:resize-height-input");
+  await app.type("id:resize-height-input", "800");
+  await app.submit("id:resize-height-input");
+  await app.waitFor("id:resize-crop-preview");
+
+  // Swap W↔H turns 500 x 800 into 800 x 500
+  await app.press("id:resize-swap-btn");
+  expect(app.value("id:resize-width-input")).toBe("800");
+  expect(app.value("id:resize-height-input")).toBe("500");
+
+  // Export with default unlocked fit ("cover") and AUTO format (preserves jpeg)
+  await app.press("导出图片");
+  await app.waitFor("1000 × 667 → 800 × 500 px");
+  await app.press("开始导出");
+  await app.waitUntil(() => calls.length === 1);
+  expect(calls[0]).toEqual({ width: 800, height: 500, fit: "cover", format: "jpeg" });
+
+  // Switch fit mode to "fill" (拉伸) -> live fill preview appears
+  await app.press("label:缩放方式");
+  await app.press("拉伸");
+  await app.waitFor("id:resize-fill-preview");
+  await app.press("导出图片");
+  await app.press("开始导出");
+  await app.waitUntil(() => calls.length === 2);
+  expect(calls[1]).toEqual({ width: 800, height: 500, fit: "fill", format: "jpeg" });
+
+  // Switch fit mode to "contain" (适应) -> dashed bounding box preview + inputs keep 800x500
+  await app.press("label:缩放方式");
+  await app.press("适应");
+  await app.waitFor("id:resize-contain-preview");
+  expect(app.value("id:resize-width-input")).toBe("800");
+  expect(app.value("id:resize-height-input")).toBe("500");
+  await app.press("导出图片");
+  await app.waitFor("1000 × 667 → 750 × 500 px");
+  await app.press("开始导出");
+  await app.waitUntil(() => calls.length === 3);
+  expect(calls[2]).toEqual({ width: 800, height: 500, fit: "contain", format: "jpeg" });
+});
+
+test("percent mode, longest-edge no-upscale preset, and AUTO format work across mixed batch", async () => {
+  const calls: Array<{
+    inPath: string;
+    width?: number | null;
+    height?: number | null;
+    fit?: string | null;
+    format?: string | null;
+  }> = [];
+  const stubs = stubbedModules();
+  const app = await open("./App.tsx", {
+    width: 1160,
+    height: 760,
+    platform: "macos",
+    storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale: "zh-CN" }) },
+    modules: {
+      ...stubs,
+      "jevet-native": {
+        ...stubs["jevet-native"],
+        "JeveCore.probeImage": async (inPath: string) =>
+          inPath.includes("badge")
+            ? {
+                format: "png",
+                mime: "image/png",
+                width: 480,
+                height: 480,
+                channels: 4,
+                hasAlpha: true,
+                byteSize: 45_000,
+              }
+            : {
+                format: "jpeg",
+                mime: "image/jpeg",
+                width: 2400,
+                height: 1600,
+                channels: 3,
+                hasAlpha: false,
+                byteSize: 280_000,
+              },
+        "JeveCore.compressFile": async (
+          inPath: string,
+          _outPath: string,
+          opts: { width?: number | null; height?: number | null; fit?: string | null; format?: string | null },
+        ) => {
+          calls.push({
+            inPath,
+            width: opts.width,
+            height: opts.height,
+            fit: opts.fit,
+            format: opts.format,
+          });
+          return {
+            origW: 2400,
+            origH: 1600,
+            outW: opts.width || 480,
+            outH: opts.height || 480,
+            origBytes: 100_000,
+            outBytes: 40_000,
+            format: opts.format ?? "jpeg",
+            elapsedMs: 8.5,
+          };
+        },
+      },
+    },
+  });
+
+  await app.dropFiles("拖入图片即可开始", [
+    "file:///Users/lin/landscape.jpg",
+    "file:///Users/lin/badge.png",
+  ]);
+  await app.waitFor("2400 × 1600 px");
+  await app.press("调整尺寸");
+
+  // Pick longest-edge 1280 px preset (enables no-upscale inside mode)
+  await app.press("id:resize-presets-btn");
+  await app.chooseMenuItem("1280 px (HD)");
+  await app.waitFor("1280 × 853 px");
+
+  await app.press("label:导出选项");
+  await app.chooseMenuItem("导出全部 (2)");
+  await app.waitFor("2400 × 1600 → 1280 × 853 px");
+  await app.waitFor("未放大");
+  await app.press("开始导出");
+  await app.waitUntil(() => calls.length === 2);
+  expect(calls).toEqual([
+    { inPath: "/Users/lin/landscape.jpg", width: 1280, height: 1280, fit: "inside", format: "jpeg" },
+    { inPath: "/Users/lin/badge.png", width: 1280, height: 1280, fit: "inside", format: "png" },
+  ]);
+
+  // Percent mode: 50% scales both proportionally and 200% shows upscale warning
+  await app.press("id:resize-mode-pct");
+  await app.press("id:resize-pct-200");
+  await app.waitFor("↑ 200% · 放大");
+
+  await app.press("id:resize-pct-50");
+  await app.waitFor("1200 × 800 px");
+  await app.press("label:导出选项");
+  await app.chooseMenuItem("导出全部 (2)");
+  await app.waitFor("2400 × 1600 → 1200 × 800 px");
+  await app.waitFor("480 × 480 → 240 × 240 px");
+  await app.press("开始导出");
+  await app.waitUntil(() => calls.length === 4);
+  expect(calls.slice(2)).toEqual([
+    { inPath: "/Users/lin/landscape.jpg", width: 1200, height: 800, fit: "fill", format: "jpeg" },
+    { inPath: "/Users/lin/badge.png", width: 240, height: 240, fit: "fill", format: "png" },
+  ]);
+});
+
+for (const { locale, resizeLabel, toggleLabel } of [
+  { locale: "zh-CN", resizeLabel: "调整尺寸", toggleLabel: "切换侧栏" },
+  { locale: "en", resizeLabel: "Resize", toggleLabel: "Toggle sidebar" },
+  { locale: "ja", resizeLabel: "サイズ変更", toggleLabel: "サイドバーを切替" },
+]) {
+  test(`resize inspector & compact drawer fit cleanly at 920pt min width (${locale})`, async () => {
+    const app = await open("./App.tsx", {
+      width: 920,
+      height: 620,
+      platform: "macos",
+      storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale }) },
+      modules: stubbedModules(),
+    });
+
+    await app.dropFiles("id:stage-card", ["file:///Users/lin/photo.png"]);
+    await app.waitFor("1000 × 667 px");
+
+    // At 920pt with right inspector open, left sidebar folds cleanly into overlay drawer
+    await app.press(toggleLabel);
+    await app.press(resizeLabel);
+
+    const assertCleanLayout = () => {
+      const stage = app.layout("id:stage-card")!;
+      const inspector = app.layout("id:inspector-card")!;
+      const controls = app.layout("id:resize-dock-controls")!;
+      const exportFooter = app.layout("id:export-dock-controls")!;
+      // Equal-height top & bottom flush alignment between Stage and Right Docked Inspector
+      expect(Math.abs(stage.y - inspector.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs((stage.y + stage.height) - (inspector.y + inspector.height))).toBeLessThanOrEqual(1);
+      expect(stage.x + stage.width).toBeLessThanOrEqual(inspector.x);
+      expect(controls.y + controls.height).toBeLessThanOrEqual(exportFooter.y + 1);
+    };
+
+    // Locked px mode
+    await app.clear("id:resize-width-input");
+    await app.type("id:resize-width-input", "500");
+    await app.submit("id:resize-width-input");
+    assertCleanLayout();
+
+    // Unlocked px mode (Presets + Swap + Fit stay clean inside vertical inspector)
+    await app.press("id:resize-lock-toggle");
+    expect(app.shows("id:resize-presets-btn")).toBe(true);
+    assertCleanLayout();
+
+    // Percent mode
+    await app.press("id:resize-mode-pct");
+    assertCleanLayout();
+  });
+}
+
+test("symmetric 3-column workbench aligns flush top/bottom and preserves Export CTA when inspector collapses", async () => {
+  const app = await open("./App.tsx", {
+    width: 1160,
+    height: 760,
+    platform: "macos",
+    storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale: "zh-CN" }) },
+    modules: stubbedModules(),
+  });
+
+  await app.dropFiles("id:stage-card", ["file:///Users/lin/product.png"]);
+  await app.waitFor("1000 × 667 px");
+
+  const side = app.layout("id:sidebar-card")!;
+  const stage = app.layout("id:stage-card")!;
+  const insp = app.layout("id:inspector-card")!;
+
+  // Zero top & bottom border step across all three columns
+  expect(Math.abs(side.y - stage.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(insp.y - stage.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs((side.y + side.height) - (stage.y + stage.height))).toBeLessThanOrEqual(1);
+  expect(Math.abs((insp.y + insp.height) - (stage.y + stage.height))).toBeLessThanOrEqual(1);
+  expect(app.shows("id:header-export-cta")).toBe(false);
+
+  // Collapse right inspector -> persistent Export CTA immediately surfaces in top bar
+  await app.press("id:inspector-collapse-btn");
+  expect(app.shows("id:inspector-card")).toBe(false);
+  expect(app.shows("id:header-export-cta")).toBe(true);
+
+  // Re-open via header inspector toggle
+  await app.press("id:inspector-toggle");
+  expect(app.shows("id:inspector-card")).toBe(true);
+  expect(app.shows("id:header-export-cta")).toBe(false);
+});
+
+test("recipes, two-stage cutout compose, compress target budget, and export delivery options work end-to-end", async () => {
+  const composeCalls: Array<Record<string, unknown>> = [];
+  const compressCalls: Array<Record<string, unknown>> = [];
+  const stubs = stubbedModules();
+  const baseCompose = stubs["jevet-native"]["JeveCore.composeCutoutFile"];
+  const baseCompress = stubs["jevet-native"]["JeveCore.compressFile"];
+
+  const app = await open("./App.tsx", {
+    width: 1160,
+    height: 760,
+    platform: "macos",
+    storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale: "zh-CN" }) },
+    modules: {
+      ...stubs,
+      "jevet-native": {
+        ...stubs["jevet-native"],
+        "JeveCore.composeCutoutFile": async (
+          _inPath: string,
+          _maskPath: string,
+          _outPath: string,
+          opts: Record<string, unknown>,
+        ) => {
+          composeCalls.push(opts);
+          return baseCompose();
+        },
+        "JeveCore.compressFile": async (
+          _inPath: string,
+          _outPath: string,
+          opts: Record<string, unknown>,
+        ) => {
+          compressCalls.push(opts);
+          return baseCompress();
+        },
+      },
+    },
+  });
+
+  await app.dropFiles("id:stage-card", ["file:///Users/lin/sku.png"]);
+  await app.waitFor("1000 × 667 px");
+  await app.waitUntil(() => composeCalls.length >= 1);
+
+  // Apply built-in Taobao 800 White recipe -> switches to 800x800 white + shadow + trim + <=500KB
+  await app.press("id:recipes-toggle-btn");
+  await app.press("id:recipe-taobao-800");
+  await app.waitUntil(() => composeCalls.some((c) => c.canvasW === 800 && c.trim === true));
+  await app.waitFor("id:cutout-side-by-side");
+
+  // Open Export dialog and verify delivery options + recipe budget badge
+  await app.press("导出图片");
+  await app.waitFor("≤500KB");
+  await app.press("id:export-delivery-toggle");
+  await app.waitFor("id:export-naming-input");
+  await app.press("取消");
+
+  // Switch to Compress -> enable Target size budget mode (≤200K) and verify compressFile receives maxBytes
+  await app.press("图片压缩");
+  await app.press("id:compress-mode-budget");
+  await app.press("id:compress-budget-200");
+  await app.waitUntil(() => compressCalls.some((c) => c.maxBytes === 200 * 1024));
+  await app.waitFor("id:compress-stage-badge");
+});
+
+test("startup runs quiet update check and Settings triggers interactive promptForUpdate", async () => {
+  const promptCalls: Array<{ quiet?: boolean | null; locale?: string | null }> = [];
+  const app = await open("./App.tsx", {
+    width: 1160,
+    height: 760,
+    platform: "macos",
+    storage: { "jevet.settings.v2": JSON.stringify({ onboardingCompleted: true, locale: "zh-CN" }) },
+    modules: {
+      ...stubbedModules(),
+      "nsh/updater": {
+        promptForUpdate: async (opts?: { quiet?: boolean | null; locale?: string | null }) => {
+          promptCalls.push({ quiet: opts?.quiet, locale: opts?.locale });
+        },
+        shellInfo: () => ({ version: "0.2.0", build: 1, nshVersion: "0.11.1", packages: false }),
+      },
+    },
+  });
+
+  await app.waitUntil(() => promptCalls.length === 1);
+  expect(promptCalls[0]).toEqual({ quiet: true, locale: "zh-CN" });
+
+  await app.press("设置");
+  await app.press("id:settings-check-updates");
+  await app.waitUntil(() => promptCalls.length === 2);
+  expect(promptCalls[1]).toEqual({ quiet: false, locale: "zh-CN" });
+});

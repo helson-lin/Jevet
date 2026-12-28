@@ -25,6 +25,9 @@ export function SecondaryDialogs() {
   const modKey = platform.os === "macos" ? "⌘" : "Ctrl+";
   const shortcutRows = () => [
     { label: t("add"), keys: `${modKey} O` },
+    { label: t("pasteKey"), keys: `${modKey} V` },
+    { label: t("copyKey"), keys: `${modKey} C` },
+    { label: t("toggleInspector"), keys: "I" },
     { label: t("prevNext"), keys: "↑  ↓" },
     { label: t("originalKey"), keys: "Space" },
     { label: t("one"), keys: `${modKey} E` },

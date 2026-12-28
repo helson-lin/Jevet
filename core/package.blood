@@ -21,6 +21,8 @@ Package {
             "jevet_probe_image_file",
             "jevet_compress_file",
             "jevet_remove_bg_file",
+            "jevet_infer_mask_file",
+            "jevet_compose_cutout_file",
             "jevet_models_scan",
             "jevet_verify_md5",
         ]

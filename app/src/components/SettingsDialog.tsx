@@ -9,6 +9,7 @@ import {
   type AppearanceMode,
   BUILTIN_MODEL_CATALOG,
   cancelModelDownload,
+  checkAppUpdates,
   clearOrtSessionCache,
   closeSettingsModal,
   type CoreMLComputeUnits,
@@ -34,6 +35,7 @@ import {
   settingsOpen,
   settingsTab,
   startModelDownload,
+  updateChecking,
   updateSettings,
   warmedModels,
   warmingModel,
@@ -222,15 +224,28 @@ export function SettingsDialog() {
                   subtitle={`${APP_NAME} v${APP_VERSION}${coreStatus().coreLoaded ? ` · Blood Core v${coreStatus().coreVersion}` : ""}`}
                   borderTop
                 >
-                  <Button
-                    label="GitHub"
-                    icon="github"
-                    variant="secondary"
-                    size="sm"
-                    onPress={() => {
-                      void openUrl(GITHUB_REPO_URL);
-                    }}
-                  />
+                  <View class="flex-row items-center gap-1.5">
+                    <Button
+                      testID="settings-check-updates"
+                      label={t("checkUpdates")}
+                      icon="refresh"
+                      variant="secondary"
+                      size="sm"
+                      busy={updateChecking()}
+                      onPress={() => {
+                        void checkAppUpdates(false);
+                      }}
+                    />
+                    <Button
+                      label="GitHub"
+                      icon="github"
+                      variant="secondary"
+                      size="sm"
+                      onPress={() => {
+                        void openUrl(GITHUB_REPO_URL);
+                      }}
+                    />
+                  </View>
                 </PrefRow>
               </View>
             </View>
