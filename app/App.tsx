@@ -200,33 +200,35 @@ export function App() {
               </BaseButton>
             </If>
             <View class="flex-1 min-w-0 justify-center gap-0.5">
-              <Text role="header" class="truncate text-base font-semibold tracking-tight text-foreground">
+              <Text
+                testID="header-title"
+                role="header"
+                class="truncate text-base font-semibold tracking-tight text-foreground"
+              >
                 {t(activeTool())}
               </Text>
-              <View class="h-4 flex-row items-center gap-1.5 min-w-0">
-                <If when={cur()}>
-                  {(item) => {
-                    const dims = () => {
-                      const sz = sizeForItem(item());
-                      return `${sz.w} × ${sz.h} px`;
-                    };
-                    return (
-                      <View class="flex-1 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
-                        <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
-                          {item().fileName}
-                        </Text>
-                        <Text class="text-xs text-muted-foreground">·</Text>
-                        <Text
-                          class="text-xs font-mono text-muted-foreground whitespace-nowrap"
-                          style={{ fontVariant: ["tabular-nums"] }}
-                        >
-                          {dims()}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </If>
-              </View>
+              <If when={cur()}>
+                {(item) => {
+                  const dims = () => {
+                    const sz = sizeForItem(item());
+                    return `${sz.w} × ${sz.h} px`;
+                  };
+                  return (
+                    <View class="h-4 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
+                      <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
+                        {item().fileName}
+                      </Text>
+                      <Text class="text-xs text-muted-foreground">·</Text>
+                      <Text
+                        class="text-xs font-mono text-muted-foreground whitespace-nowrap"
+                        style={{ fontVariant: ["tabular-nums"] }}
+                      >
+                        {dims()}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </If>
             </View>
           </View>
 
@@ -340,7 +342,7 @@ mount(() => (
     titleBar={
       platform.os === "macos"
         ? { style: "hidden", height: 48, controlsOffset: { x: 22, y: 20 } }
-        : { style: "hidden", height: 48 }
+        : { style: "hidden", height: 56 }
     }
     defaultSize={{ width: 1160, height: 760 }}
     minSize={{ width: 920, height: 620 }}

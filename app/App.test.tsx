@@ -205,7 +205,7 @@ for (const { width, caption, locale, choose, first, last, more, toggle, reset } 
       modules: {
         ...stubbedModules("directml"),
         "nsh/desktop": {
-          titleBar: { left: 0, right: caption, height: 48 },
+          titleBar: { left: 0, right: caption, height: 56 },
           "FileDialog.openFiles": async () => {
             picks++;
             return picks === 1 ? ["C:/Pictures/IMG_3921-long-image-file-name-convert.png"] : [];
@@ -214,6 +214,18 @@ for (const { width, caption, locale, choose, first, last, more, toggle, reset } 
       },
     });
     await app.waitFor(choose);
+
+    const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+
+    // Empty state + collapsed sidebar: toggle icon and title share the 56pt titleBar centerline (28pt).
+    await app.press(toggle);
+    const collapsedToggle = app.layout(toggle)!;
+    const emptyTitle = app.layout("header-title")!;
+    expect(Math.abs(centerY(collapsedToggle) - 28)).toBeLessThanOrEqual(1);
+    expect(Math.abs(centerY(emptyTitle) - 28)).toBeLessThanOrEqual(1);
+    expect(Math.abs(centerY(emptyTitle) - centerY(collapsedToggle))).toBeLessThanOrEqual(1);
+    await app.press(toggle);
+
     await app.press(choose);
     await app.waitFor("1000 × 667 px");
 
@@ -227,6 +239,8 @@ for (const { width, caption, locale, choose, first, last, more, toggle, reset } 
       expect(tabsEnd.x + tabsEnd.width).toBeLessThanOrEqual(add.x);
       expect(add.x + add.width).toBeLessThanOrEqual(menu.x);
       expect(menu.x + menu.width).toBeLessThanOrEqual(width - (caption || 138) - 12);
+      expect(Math.abs(centerY(add) - 28)).toBeLessThanOrEqual(1);
+      expect(Math.abs(centerY(menu) - 28)).toBeLessThanOrEqual(1);
     };
 
     checkHeader();

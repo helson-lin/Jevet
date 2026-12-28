@@ -1,4 +1,4 @@
-import { Image, List, Text, View } from "nsh";
+import { Image, List, platform, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, MenuButton, MenuItem, MenuSeparator } from "nsh/base";
 import { LOCALE_OPTIONS, locale, t } from "../i18n";
 import {
@@ -37,10 +37,10 @@ export function Sidebar(props: { onPickFiles: () => void }) {
   return (
     <View class="w-56 m-2 mr-0 justify-between rounded-2xl border border-sidebar-border bg-sidebar px-2.5 overflow-hidden">
       <View class="flex-1 min-h-0">
-        {/* Draggable top strip optically centered with macOS traffic lights (y = 8 + 18 = 26pt) */}
+        {/* Draggable top strip centered with macOS traffic lights (y = 26pt) or Windows 56pt header (y = 28pt) */}
         <View
           desktop={{ windowDrag: true }}
-          class="h-9 flex-row items-center justify-end"
+          class={`${platform.os === "macos" ? "h-9" : "h-9.5"} flex-row items-center justify-end`}
         >
           <BaseButton
             accessibilityLabel={t("sidebar")}
