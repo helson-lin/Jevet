@@ -1,4 +1,7 @@
 import { signal } from "nsh";
+import { GPU_PROVIDER, PROVIDER_NAMES } from "../executionProvider";
+
+const gpu = PROVIDER_NAMES[GPU_PROVIDER];
 
 export type Locale = "zh-CN" | "en" | "ja";
 
@@ -111,7 +114,7 @@ const DICT = {
   // Settings modal tabs & general
   tabGeneral: ["通用", "General", "一般"],
   tabModels: ["AI 模型", "AI Models", "AI モデル"],
-  tabEngine: ["引擎与 CoreML", "Engine & CoreML", "エンジン / CoreML"],
+  tabEngine: [`引擎与 ${gpu}`, `Engine & ${gpu}`, `エンジン / ${gpu}`],
   language: ["语言", "Language", "言語"],
   theme: ["外观", "Appearance", "外観"],
   system: ["跟随系统", "System", "システム"],
@@ -207,12 +210,12 @@ const DICT = {
     "スタジオ品質・精密エッジ（処理長め）",
   ],
 
-  // Settings -> Engine & CoreML
+  // Settings -> Engine and hardware acceleration
   engineReady: ["已就绪", "Ready", "準備完了"],
   engineOffline: ["未加载", "Offline", "未読込"],
-  epFallbackWarn: ["非本机后端 · 将回退至 CPU", "Unavailable here · CPU fallback", "非対応 · CPU フォールバック"],
+  epFallbackWarn: ["已回退至 CPU", "Using CPU fallback", "CPU に切替済み"],
   epCpuActive: ["CPU 模式", "CPU Mode", "CPU モード"],
-  epSection: ["硬件加速（CoreML / GPU）", "Hardware Acceleration (CoreML / GPU)", "ハードウェア加速（CoreML / GPU）"],
+  epSection: [`硬件加速（${gpu} / GPU）`, `Hardware Acceleration (${gpu} / GPU)`, `ハードウェア加速（${gpu} / GPU）`],
   ep: ["推理后端", "Execution provider", "推論バックエンド"],
   epCoreml: ["CoreML（Apple 神经引擎）", "CoreML (Apple Silicon)", "CoreML（Apple Silicon）"],
   epAuto: ["自动选择（优先硬件加速）", "Auto (Prefer hardware EP)", "自動（ハードウェア優先）"],
@@ -231,7 +234,7 @@ const DICT = {
   ],
   cpuFallback: ["自动回退至 CPU", "Automatic CPU fallback", "CPU へ自動フォールバック"],
   cpuFallbackSub: [
-    "当 CoreML / GPU 不可用或算子受限时无缝切回 CPU",
+    "硬件加速不可用或算子受限时自动切回 CPU",
     "Falls back to CPU if hardware EP is unavailable",
     "ハードウェア加速が使えない場合に CPU へ切替",
   ],
@@ -288,7 +291,7 @@ const DICT = {
     "オフライン高速ネイティブ画像処理・AI 背景透過スタジオ",
   ],
   obFeatCut: ["离线 AI 抠图", "Offline AI Cutout", "オフライン AI 透過"],
-  obFeatCutDesc: ["本地 ONNX 推理，支持 CoreML 加速", "Local ONNX + CoreML acceleration", "ローカル ONNX + CoreML 加速"],
+  obFeatCutDesc: [`本地 ONNX 推理，支持 ${gpu} 加速`, `Local ONNX + ${gpu} acceleration`, `ローカル ONNX + ${gpu} 加速`],
   obFeatOpt: ["压缩与转换", "Compress & Convert", "圧縮・形式変換"],
   obFeatOptDesc: ["Lanczos 高清缩放与多格式导出", "Lanczos scaling & multi-format export", "Lanczos リサイズ・多形式書き出し"],
   obFeatPriv: ["隐私零上传", "100% Private", "完全ローカル処理"],
@@ -301,8 +304,12 @@ const DICT = {
   ],
   obNativeEngine: ["本地推理引擎", "Local Compute Engine", "ローカル推論エンジン"],
   obChecking: ["检测中…", "Checking…", "確認中…"],
-  obHardwareAccel: ["Apple Silicon / GPU 硬件加速", "Hardware Acceleration", "ハードウェア加速"],
-  obHardwareAccelSub: ["优先使用 CoreML，不可用时自动回退 CPU", "Uses CoreML with automatic CPU fallback", "CoreML 優先・不可時は CPU 自動切替"],
+  obHardwareAccel: ["硬件加速", "Hardware Acceleration", "ハードウェア加速"],
+  obHardwareAccelSub: [
+    `优先使用 ${gpu}，不可用时自动回退至 CPU`,
+    `Prefer ${gpu} and fall back to CPU if unavailable`,
+    `${gpu} を優先し、利用できない場合は CPU に自動切替`,
+  ],
   obRecModels: ["推荐抠图模型", "Recommended Models", "おすすめモデル"],
   obStep3Title: ["3 秒快速上手", "Ready in 3 Seconds", "3 秒で使い始める"],
   obStep3Sub: [

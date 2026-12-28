@@ -9,6 +9,7 @@ import {
   type RemoveBgResult,
 } from "jevet-native";
 import { batch, setColorScheme, signal, Storage } from "nsh";
+import { DEFAULT_PROVIDER, type ExecutionProvider, GPU_PROVIDER, normalizeProvider } from "../executionProvider";
 import { type I18nKey, type Locale, locale, t } from "../i18n";
 import { easeLayout } from "../ui/motion";
 
@@ -16,7 +17,6 @@ export type ToolKind = "cut" | "compress" | "convert" | "resize";
 export type PreviewMode = "source" | "compare" | "result";
 export type AppearanceMode = "system" | "light" | "dark";
 export type SettingsTab = "general" | "models" | "engine";
-export type ExecutionProvider = "coreml" | "auto" | "directml" | "cuda" | "cpu";
 export type CoreMLComputeUnits = "unitsAll" | "unitsAne" | "unitsGpu";
 export type GraphOptLevel = "optAll" | "optExtended" | "optBasic" | "optDisabled";
 export type MirrorSource = "official" | "github" | "hfMirror" | "customMirror";
@@ -342,7 +342,7 @@ export const settings = signal<AppSettings>({
   modelDir: safeDefaultModelDir(),
   outputDir: safeDefaultOutputDir(),
   selectedModel: "silueta.onnx",
-  ep: "coreml",
+  ep: DEFAULT_PROVIDER,
   coremlUnits: "unitsAll",
   coremlFp16: true,
   cpuFallback: true,
@@ -395,7 +395,7 @@ export function useGpuEnabled(modelFilename?: string): boolean {
   if (settings().ep === "cpu") return false;
   // BRIA RMBG 2.0 (BiRefNet Swin Transformer, 7k+ nodes) fractures into 248+ CoreML
   // partitions and stalls CoreML compilation; native multi-threaded CPU is 2.4x faster.
-  if (modelFilename === "bria-rmbg-2.0.onnx") return false;
+  if (GPU_PROVIDER === "coreml" && modelFilename === "bria-rmbg-2.0.onnx") return false;
   return true;
 }
 
@@ -518,8 +518,14 @@ export async function completeOnboarding(): Promise<void> {
 
 // ---- Settings Persistence & Runtime Bootstrap ----
 
-export async function updateSettings(patch: Partial<AppSettings>): Promise<void> {
+function mergeSettings(patch: Partial<AppSettings>): AppSettings {
   const merged = { ...settings(), ...patch };
+  merged.ep = normalizeProvider(merged.ep);
+  return merged;
+}
+
+export async function updateSettings(patch: Partial<AppSettings>): Promise<void> {
+  const merged = mergeSettings(patch);
   settings.set(merged);
   if (patch.locale) {
     locale.set(patch.locale);
@@ -527,8 +533,12 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<void>
   if (patch.appearance) {
     setColorScheme(patch.appearance);
   }
+  await persistSettings(merged);
+}
+
+async function persistSettings(value: AppSettings): Promise<void> {
   try {
-    await Storage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+    await Storage.setItem(SETTINGS_KEY, JSON.stringify(value));
   } catch (err) {
     appendLog("warn", "Settings", `Failed to persist settings: ${String(err)}`);
   }
@@ -546,10 +556,14 @@ export async function bootstrapStore(): Promise<void> {
       ) {
         parsed.outputDir = safeDefaultOutputDir();
       }
-      const merged = { ...settings(), ...parsed };
+      const merged = mergeSettings(parsed);
       settings.set(merged);
       locale.set(merged.locale);
       setColorScheme(merged.appearance);
+      if (parsed.ep !== undefined && parsed.ep !== merged.ep) {
+        // Older builds saved CoreML on every OS, including during onboarding.
+        await persistSettings(merged);
+      }
     } else {
       setColorScheme(settings().appearance);
     }
@@ -1007,7 +1021,14 @@ export function resetCurrentTool(): void {
 
 function cutoutPreviewKey(): string {
   const cfg = settings();
-  return `${cfg.selectedModel}|${hardEdge() ? alphaThreshold() : 0}`;
+  return `${cfg.selectedModel}|${cfg.ep}|${hardEdge() ? alphaThreshold() : 0}`;
+}
+
+export function previewUsesCpuFallback(): boolean {
+  const item = currentItem();
+  return settings().ep !== "cpu" &&
+    item?.previewCutoutKey === cutoutPreviewKey() &&
+    item.previewResult?.activeEp === "cpu";
 }
 
 export async function generateCutoutPreview(itemId?: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { Image, ShaderEffect, ShaderTransition, signal, Text, View } from "nsh";
 import { Button as BaseButton, Slider as BaseSlider } from "nsh/base";
+import { PROVIDER_NAMES } from "../executionProvider";
 import { t } from "../i18n";
 import {
   activeTool,
@@ -277,7 +278,7 @@ export function Stage(props: { onPickFiles: () => void }) {
                       class="text-[11px] font-mono text-white/75 whitespace-nowrap"
                       style={{ fontVariant: ["tabular-nums"] }}
                     >
-                      {`${modelMetaFor(settings().selectedModel).name} · ${settings().ep.toUpperCase()}`}
+                      {`${modelMetaFor(settings().selectedModel).name} · ${PROVIDER_NAMES[settings().ep]}`}
                     </Text>
                   </View>
                 </View>

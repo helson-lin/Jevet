@@ -2,7 +2,8 @@ import { JeveCore } from "jevet-native";
 import { Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { FileDialog, isAvailable as desktopAvailable } from "nsh/desktop";
-import { LOCALE_OPTIONS, type Locale, t } from "../i18n";
+import { type ExecutionProvider, GPU_PROVIDER, PROVIDER_NAMES, SUPPORTED_PROVIDERS } from "../executionProvider";
+import { type I18nKey, LOCALE_OPTIONS, type Locale, t } from "../i18n";
 import {
   type AppearanceMode,
   BUILTIN_MODEL_CATALOG,
@@ -12,7 +13,6 @@ import {
   type CoreMLComputeUnits,
   coreStatus,
   deleteModelFile,
-  type ExecutionProvider,
   flashSettingsNotice,
   type GraphOptLevel,
   highlightModel,
@@ -23,6 +23,7 @@ import {
   modelsLoading,
   openOnboarding,
   openSecondaryModal,
+  previewUsesCpuFallback,
   refreshModels,
   reloadCoreRuntime,
   scannedModels,
@@ -38,6 +39,14 @@ import {
   warmupModel,
 } from "../store/appStore";
 import { Badge, Button, easeLayout, Icon, motion, SegmentedTabs, Select, Slider, Switch } from "../ui";
+
+const PROVIDER_LABELS: Record<ExecutionProvider, I18nKey> = {
+  coreml: "epCoreml",
+  directml: "epDirectml",
+  cuda: "epCuda",
+  auto: "epAuto",
+  cpu: "epCpu",
+};
 
 function PrefRow(props: {
   title: string;
@@ -78,17 +87,6 @@ export function SettingsDialog() {
     if (!desktopAvailable) return;
     const f = await FileDialog.openFile({ title });
     if (f) onPick(f);
-  };
-
-  const epLabel = () => {
-    const map: Record<ExecutionProvider, string> = {
-      coreml: t("epCoreml"),
-      auto: t("epAuto"),
-      directml: t("epDirectml"),
-      cuda: t("epCuda"),
-      cpu: t("epCpu"),
-    };
-    return map[settings().ep];
   };
 
   const readyCount = () =>
@@ -188,7 +186,7 @@ export function SettingsDialog() {
               <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
                 <PrefRow
                   title={t("model")}
-                  subtitle={`${modelMetaFor(settings().selectedModel).name} (${modelMetaFor(settings().selectedModel).sizeLabel}) · ${settings().ep.toUpperCase()}`}
+                  subtitle={`${modelMetaFor(settings().selectedModel).name} (${modelMetaFor(settings().selectedModel).sizeLabel}) · ${PROVIDER_NAMES[settings().ep]}`}
                 >
                   <Button
                     label={t("manageModels")}
@@ -440,20 +438,18 @@ export function SettingsDialog() {
             </View>
           </If>
 
-          {/* TAB 3: ENGINE & COREML */}
+          {/* TAB 3: ENGINE AND HARDWARE ACCELERATION */}
           <If when={settingsTab() === "engine"}>
             <View class="gap-3">
               {/* Runtime Status Banner */}
               {(() => {
-                const isRemote = () =>
-                  settings().ep === "directml" || settings().ep === "cuda";
                 const isReady = () => coreStatus().coreLoaded && coreStatus().ortInitialized;
                 const curMeta = () => modelMetaFor(settings().selectedModel);
                 const warmed = () => warmedModels().includes(settings().selectedModel);
                 return (
                   <View
                     class={`flex-row items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${
-                      isRemote()
+                      previewUsesCpuFallback()
                         ? "border-warning/40 bg-warning-soft"
                         : "border-primary/30 bg-accent"
                     }`}
@@ -461,16 +457,16 @@ export function SettingsDialog() {
                     <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
                       <View
                         class={`size-2 rounded-full ${
-                          isRemote() ? "bg-warning" : isReady() ? "bg-success" : "bg-warning"
+                          previewUsesCpuFallback() ? "bg-warning" : isReady() ? "bg-success" : "bg-warning"
                         }`}
                       />
                       <View class="flex-1 min-w-0 gap-0.5">
                         <Text
                           class={`truncate text-sm font-semibold ${
-                            isRemote() ? "text-warning" : "text-accent-foreground"
+                            previewUsesCpuFallback() ? "text-warning" : "text-accent-foreground"
                           }`}
                         >
-                          {`ONNX Runtime 1.21.0 · ${epLabel()}`}
+                          {`ONNX Runtime 1.21.0 · ${t(PROVIDER_LABELS[settings().ep])}`}
                         </Text>
                         <Text class="truncate text-xs text-muted-foreground">
                           {`${t("model")}: ${curMeta().name} · ${warmed() ? t("warmed") : t("ready")}`}
@@ -479,7 +475,7 @@ export function SettingsDialog() {
                     </View>
                     <Badge
                       label={
-                        isRemote()
+                        previewUsesCpuFallback()
                           ? t("epFallbackWarn")
                           : settings().ep === "cpu"
                             ? t("epCpuActive")
@@ -487,7 +483,7 @@ export function SettingsDialog() {
                               ? t("engineReady")
                               : t("engineOffline")
                       }
-                      tone={isRemote() ? "warning" : isReady() ? "success" : "warning"}
+                      tone={previewUsesCpuFallback() ? "warning" : isReady() ? "success" : "warning"}
                     />
                   </View>
                 );
@@ -501,13 +497,10 @@ export function SettingsDialog() {
                   <Select
                     compact
                     accessibilityLabel={t("ep")}
-                    items={[
-                      { value: "coreml", title: t("epCoreml") },
-                      { value: "auto", title: t("epAuto") },
-                      { value: "directml", title: t("epDirectml") },
-                      { value: "cuda", title: t("epCuda") },
-                      { value: "cpu", title: t("epCpu") },
-                    ]}
+                    items={SUPPORTED_PROVIDERS.map((value) => ({
+                      value,
+                      title: t(PROVIDER_LABELS[value]),
+                    }))}
                     value={settings().ep}
                     onChange={(v) => {
                       void updateSettings({ ep: v as ExecutionProvider });
@@ -516,44 +509,46 @@ export function SettingsDialog() {
                   />
                 </PrefRow>
 
-                <PrefRow
-                  title={t("coremlUnits")}
-                  borderTop
-                  disabled={settings().ep !== "coreml" && settings().ep !== "auto"}
-                >
-                  <Select
-                    compact
-                    disabled={settings().ep !== "coreml" && settings().ep !== "auto"}
-                    accessibilityLabel={t("coremlUnits")}
-                    items={[
-                      { value: "unitsAll", title: t("unitsAll") },
-                      { value: "unitsAne", title: t("unitsAne") },
-                      { value: "unitsGpu", title: t("unitsGpu") },
-                    ]}
-                    value={settings().coremlUnits}
-                    onChange={(v) => {
-                      void updateSettings({ coremlUnits: v as CoreMLComputeUnits });
-                    }}
-                    class="w-60"
-                  />
-                </PrefRow>
+                <If when={GPU_PROVIDER === "coreml"}>
+                  <PrefRow
+                    title={t("coremlUnits")}
+                    borderTop
+                    disabled={settings().ep === "cpu"}
+                  >
+                    <Select
+                      compact
+                      disabled={settings().ep === "cpu"}
+                      accessibilityLabel={t("coremlUnits")}
+                      items={[
+                        { value: "unitsAll", title: t("unitsAll") },
+                        { value: "unitsAne", title: t("unitsAne") },
+                        { value: "unitsGpu", title: t("unitsGpu") },
+                      ]}
+                      value={settings().coremlUnits}
+                      onChange={(v) => {
+                        void updateSettings({ coremlUnits: v as CoreMLComputeUnits });
+                      }}
+                      class="w-60"
+                    />
+                  </PrefRow>
 
-                <PrefRow
-                  title={t("coremlFp16")}
-                  subtitle={t("coremlFp16Sub")}
-                  borderTop
-                  disabled={settings().ep !== "coreml" && settings().ep !== "auto"}
-                >
-                  <Switch
-                    compact
-                    disabled={settings().ep !== "coreml" && settings().ep !== "auto"}
-                    accessibilityLabel={t("coremlFp16")}
-                    checked={settings().coremlFp16}
-                    onChange={(checked) => {
-                      void updateSettings({ coremlFp16: checked });
-                    }}
-                  />
-                </PrefRow>
+                  <PrefRow
+                    title={t("coremlFp16")}
+                    subtitle={t("coremlFp16Sub")}
+                    borderTop
+                    disabled={settings().ep === "cpu"}
+                  >
+                    <Switch
+                      compact
+                      disabled={settings().ep === "cpu"}
+                      accessibilityLabel={t("coremlFp16")}
+                      checked={settings().coremlFp16}
+                      onChange={(checked) => {
+                        void updateSettings({ coremlFp16: checked });
+                      }}
+                    />
+                  </PrefRow>
+                </If>
 
                 <PrefRow
                   title={t("cpuFallback")}

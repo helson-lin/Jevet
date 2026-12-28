@@ -1,5 +1,6 @@
-import { signal, Text, View } from "nsh";
+import { platform, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
+import { DEFAULT_PROVIDER } from "../executionProvider";
 import { type Locale, LOCALE_OPTIONS, t } from "../i18n";
 import {
   appBooting,
@@ -142,7 +143,7 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
               <Text class="text-xs text-muted-foreground">{t("obStep2Sub")}</Text>
             </View>
 
-            {/* Engine & CoreML status */}
+            {/* Engine and hardware acceleration */}
             <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
               <View class="flex-row items-center justify-between gap-3 px-3.5 py-3">
                 <View class="flex-1 min-w-0 gap-0.5">
@@ -189,7 +190,7 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
                   accessibilityLabel={t("obHardwareAccel")}
                   checked={settings().ep !== "cpu"}
                   onChange={(on) => {
-                    void updateSettings({ ep: on ? "coreml" : "cpu" });
+                    void updateSettings({ ep: on ? DEFAULT_PROVIDER : "cpu" });
                   }}
                 />
               </View>
@@ -321,11 +322,17 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
 
             <View class="flex-row items-center justify-between gap-3 pt-1">
               <View class="flex-row items-center gap-3">
-                <Text class="font-mono text-xs text-muted-foreground">{`⌘O ${t("shortAdd")}`}</Text>
+                <Text class="font-mono text-xs text-muted-foreground">
+                  {`${platform.os === "macos" ? "⌘" : "Ctrl+"}O ${t("shortAdd")}`}
+                </Text>
                 <Text class="text-xs text-muted-foreground">·</Text>
-                <Text class="font-mono text-xs text-muted-foreground">{`⌘E ${t("export")}`}</Text>
+                <Text class="font-mono text-xs text-muted-foreground">
+                  {`${platform.os === "macos" ? "⌘" : "Ctrl+"}E ${t("export")}`}
+                </Text>
                 <Text class="text-xs text-muted-foreground">·</Text>
-                <Text class="font-mono text-xs text-muted-foreground">{`⌘, ${t("settings")}`}</Text>
+                <Text class="font-mono text-xs text-muted-foreground">
+                  {`${platform.os === "macos" ? "⌘" : "Ctrl+"}, ${t("settings")}`}
+                </Text>
               </View>
               <Button
                 label={t("obPickFirst")}

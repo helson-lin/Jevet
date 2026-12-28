@@ -21,6 +21,7 @@ import {
   lockAspect,
   MAX_RESIZE_DIM,
   modelDownloads,
+  modelMetaFor,
   openSettingsModal,
   queue,
   resizeAxis,
@@ -199,7 +200,12 @@ export function StudioDock() {
             accessibilityLabel={t("model")}
             leadingIcon="sparkles"
             items={modelItems()}
-            value={settings().selectedModel}
+            value={
+              isModelDownloaded(settings().selectedModel)
+                ? settings().selectedModel
+                : `dl:${settings().selectedModel}`
+            }
+            placeholder={modelMetaFor(settings().selectedModel).name}
             onChange={onModelChange}
             placement="top"
             heightClass="h-8.5"

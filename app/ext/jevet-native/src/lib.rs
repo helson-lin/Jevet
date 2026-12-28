@@ -11,7 +11,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
@@ -28,14 +28,31 @@ fn active_downloads() -> &'static Mutex<HashMap<String, u32>> {
     ACTIVE_DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Console tools launched by the desktop app must not open their own window.
+fn quiet_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn kill_pid(pid: u32) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+        let _ = quiet_command("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status();
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill")
+        let _ = quiet_command("taskkill.exe")
             .args(["/PID", &pid.to_string(), "/F"])
             .status();
     }
@@ -147,7 +164,7 @@ fn resolve_decodable_input(in_path: &str) -> Result<(String, Option<&'static str
 
     #[cfg(not(target_os = "macos"))]
     {
-        let output = Command::new("magick")
+        let output = quiet_command("magick")
             .args([in_path, &tmp_png.display().to_string()])
             .output();
         match output {
@@ -255,9 +272,11 @@ impl JeveCore {
             let part_path = format!("{dest_path}.part");
             let _ = std::fs::remove_file(&part_path);
 
-            let mut child = Command::new("curl")
+            let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+            let child = quiet_command(curl_bin)
+                .stderr(Stdio::piped())
                 .args([
-                    "-fSL",
+                    "-fsSL",
                     "--connect-timeout",
                     "20",
                     "--retry",
@@ -266,6 +285,7 @@ impl JeveCore {
                     "2",
                     "-o",
                     &part_path,
+                    "--",
                     &url,
                 ])
                 .spawn()
@@ -276,19 +296,23 @@ impl JeveCore {
                 map.insert(dest_path.clone(), pid);
             }
 
-            let status = child.wait();
+            let output = child.wait_with_output();
             if let Ok(mut map) = active_downloads().lock() {
                 map.remove(&dest_path);
             }
 
-            let status = status.map_err(|e| {
+            let output = output.map_err(|e| {
                 let _ = std::fs::remove_file(&part_path);
                 format!("download wait failed: {e}")
             })?;
 
-            if !status.success() {
+            if !output.status.success() {
                 let _ = std::fs::remove_file(&part_path);
-                return Err(format!("HTTP download failed (curl {status})"));
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(match stderr.trim().lines().last() {
+                    Some(reason) => format!("HTTP download failed: {reason}"),
+                    None => format!("HTTP download failed (curl {})", output.status),
+                });
             }
 
             let size = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);

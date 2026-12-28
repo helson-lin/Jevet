@@ -1,4 +1,4 @@
-import { computed, List, signal, Text, View } from "nsh";
+import { computed, List, platform, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { t } from "../i18n";
 import {
@@ -22,12 +22,13 @@ export function SecondaryDialogs() {
     return all.filter((e) => e.level === mode);
   });
 
+  const modKey = platform.os === "macos" ? "⌘" : "Ctrl+";
   const shortcutRows = () => [
-    { label: t("add"), keys: "⌘ O" },
+    { label: t("add"), keys: `${modKey} O` },
     { label: t("prevNext"), keys: "↑  ↓" },
     { label: t("originalKey"), keys: "Space" },
-    { label: t("one"), keys: "⌘ E" },
-    { label: t("settings"), keys: "⌘ ," },
+    { label: t("one"), keys: `${modKey} E` },
+    { label: t("settings"), keys: `${modKey} ,` },
     { label: t("close"), keys: "Esc" },
   ];
 

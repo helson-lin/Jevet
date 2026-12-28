@@ -1,6 +1,6 @@
-import { keymap, mount, Text, View } from "nsh";
+import { keymap, mount, platform, Text, View } from "nsh";
 import { Button as BaseButton, MenuButton, Scrollbar } from "nsh/base";
-import { FileDialog, isAvailable as desktopAvailable, Window } from "nsh/desktop";
+import { FileDialog, isAvailable as desktopAvailable, titleBar, Window } from "nsh/desktop";
 import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { SecondaryDialogs } from "./src/components/SecondaryDialogs";
@@ -153,6 +153,20 @@ export function App() {
   const hasModal = () =>
     settingsOpen() || exportDialogOpen() || onboardingOpen() || secondaryDialog() !== null;
 
+  const leftControlsInset = () => {
+    if (sidebarOpen() && !focusMode()) return 0;
+    const left = desktopAvailable ? titleBar().left : 0;
+    if (left > 0) return Math.max(0, left - 14);
+    return platform.os === "macos" ? 64 : 0;
+  };
+  // Three 46pt buttons until Windows reports its caption area. Count the
+  // workspace's 24pt padding toward the 12pt gap next to those controls.
+  const rightControlsInset = () => {
+    const right = desktopAvailable ? titleBar().right : 0;
+    const controls = right || (platform.os === "windows" ? 3 * 46 : 0);
+    return Math.max(0, controls + 12 - 24);
+  };
+
   return (
     <View class="flex-1 flex-row bg-background relative">
       {/* Left Inset Sidebar */}
@@ -165,13 +179,13 @@ export function App() {
         {/* Top Workspace Header */}
         <View
           desktop={{ windowDrag: true }}
-          class="h-14 flex-row items-center justify-between gap-3"
+          class="h-14 flex-row items-center gap-3"
+          style={{ paddingRight: rightControlsInset() }}
         >
           {/* Left: Sidebar reopen button (with macOS traffic-light clearance when sidebar collapsed) + Title & metadata */}
           <View
-            class={`flex-1 min-w-0 flex-row items-center gap-2.5 ${
-              !sidebarOpen() || focusMode() ? "pl-16" : ""
-            }`}
+            class="w-36 grow shrink min-w-0 flex-row items-center gap-2.5"
+            style={{ paddingLeft: leftControlsInset() }}
           >
             <If when={!sidebarOpen() && !focusMode()}>
               <BaseButton
@@ -186,7 +200,7 @@ export function App() {
               </BaseButton>
             </If>
             <View class="flex-1 min-w-0 justify-center gap-0.5">
-              <Text role="header" class="text-base font-semibold tracking-tight text-foreground">
+              <Text role="header" class="truncate text-base font-semibold tracking-tight text-foreground">
                 {t(activeTool())}
               </Text>
               <View class="h-4 flex-row items-center gap-1.5 min-w-0">
@@ -197,8 +211,8 @@ export function App() {
                       return `${sz.w} × ${sz.h} px`;
                     };
                     return (
-                      <View class="flex-1 flex-row items-center gap-1.5 min-w-0">
-                        <Text class="truncate text-xs text-muted-foreground">
+                      <View class="flex-1 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
+                        <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
                           {item().fileName}
                         </Text>
                         <Text class="text-xs text-muted-foreground">·</Text>
@@ -217,7 +231,7 @@ export function App() {
           </View>
 
           {/* Center: Reserved w-52 slot so left/right header zones never resize across tools */}
-          <View class="w-52 items-center justify-center">
+          <View class="w-52 shrink-0 items-center justify-center">
             <If when={activeTool() === "cut" && cur()}>
               <SegmentedTabs<PreviewMode>
                 label={t("compare")}
@@ -233,10 +247,11 @@ export function App() {
             </If>
           </View>
 
-          {/* Right: Add Images + More Menu */}
-          <View class="flex-1 flex-row items-center justify-end gap-1.5">
+          {/* Keep both actions at their natural width, even with longer translations. */}
+          <View class="min-w-36 grow shrink-0 flex-row items-center justify-end gap-1.5">
             <If when={cur()}>
               <Button
+                testID="header-add"
                 label={t("add")}
                 variant="secondary"
                 icon="plus"
@@ -322,7 +337,11 @@ mount(() => (
   <Window
     id="main"
     title="Foldjay"
-    titleBar={{ style: "hidden", height: 48, controlsOffset: { x: 22, y: 20 } }}
+    titleBar={
+      platform.os === "macos"
+        ? { style: "hidden", height: 48, controlsOffset: { x: 22, y: 20 } }
+        : { style: "hidden", height: 48 }
+    }
     defaultSize={{ width: 1160, height: 760 }}
     minSize={{ width: 920, height: 620 }}
     defaultPosition="center"
