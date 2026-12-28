@@ -78,6 +78,10 @@ static OrtEnv* g_env = NULL;
 static OrtAllocator* g_alloc = NULL;
 static CachedSession g_cache[JORT_MAX_CACHE];
 static uint64_t g_lru_counter = 0;
+static int g_shutting_down = 0;
+#ifndef _WIN32
+static int g_atexit_registered = 0;
+#endif
 
 void jort_set_last_error(const uint8_t* msg, size_t len) {
     if (!msg || len == 0) {
@@ -124,8 +128,55 @@ static void release_cached_slot(CachedSession* slot) {
     memset(slot, 0, sizeof(*slot));
 }
 
+static void jort_shutdown_locked(void) {
+    if (g_shutting_down) {
+        return;
+    }
+    g_shutting_down = 1;
+    for (int i = 0; i < JORT_MAX_CACHE; i++) {
+        release_cached_slot(&g_cache[i]);
+    }
+    if (g_env && g_ort) {
+        g_ort->ReleaseEnv(g_env);
+    }
+    g_env = NULL;
+    g_alloc = NULL;
+    g_ort = NULL;
+    /*
+     * Intentionally keep g_dl mapped during process exit: releasing cached
+     * OrtSession instances and OrtEnv before libonnxruntime's C++ static
+     * destructors run prevents the __cxa_finalize_ranges mutex-destruction
+     * SIGABRT on macOS/Linux, while avoiding unsafe dlclose() during atexit.
+     */
+}
+
+int32_t jort_shutdown(void) {
+    lock_acquire();
+    jort_shutdown_locked();
+    lock_release();
+    return 0;
+}
+
+#ifndef _WIN32
+static void jort_atexit_cleanup(void) {
+    lock_acquire();
+    jort_shutdown_locked();
+    lock_release();
+}
+
+__attribute__((destructor))
+static void jort_dso_destructor(void) {
+    jort_atexit_cleanup();
+}
+#endif
+
 int32_t jort_init(const char* lib_path) {
     lock_acquire();
+    if (g_shutting_down) {
+        set_err_cstr("ONNX Runtime is shutting down");
+        lock_release();
+        return -6;
+    }
     if (g_ort != NULL && g_env != NULL && g_alloc != NULL) {
         lock_release();
         return 0;
@@ -160,13 +211,25 @@ int32_t jort_init(const char* lib_path) {
         lock_release();
         return -5;
     }
+#ifndef _WIN32
+    /*
+     * Register after dlopen(libonnxruntime) + CreateEnv so LIFO atexit order
+     * tears down cached sessions and OrtEnv before libonnxruntime's own C++
+     * static destructors run in __cxa_finalize_ranges.
+     */
+    if (!g_atexit_registered) {
+        if (atexit(jort_atexit_cleanup) == 0) {
+            g_atexit_registered = 1;
+        }
+    }
+#endif
     lock_release();
     return 0;
 }
 
 int32_t jort_is_initialized(void) {
     lock_acquire();
-    int32_t ok = (g_ort != NULL && g_env != NULL && g_alloc != NULL) ? 1 : 0;
+    int32_t ok = (!g_shutting_down && g_ort != NULL && g_env != NULL && g_alloc != NULL) ? 1 : 0;
     lock_release();
     return ok;
 }
@@ -257,6 +320,10 @@ static CachedSession* get_or_create_session_locked(
     int32_t threads,
     int32_t use_gpu
 ) {
+    if (g_shutting_down) {
+        set_err_cstr("ONNX Runtime is shutting down");
+        return NULL;
+    }
     if (!g_ort || !g_env || !g_alloc) {
         set_err_cstr("ONNX Runtime is not initialized; call jevet_ort_init first");
         return NULL;
