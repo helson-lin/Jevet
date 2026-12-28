@@ -14,7 +14,7 @@ export function ProgressBar(props: {
       <View class="flex-row items-center justify-between">
         <Text class="text-xs font-medium text-foreground">{props.label}</Text>
         <Text
-          class="text-xs font-mono text-muted-foreground"
+          class="text-xs text-muted-foreground"
           style={{ fontVariant: ["tabular-nums"] }}
         >
           {props.caption ?? `${clamped()}%`}

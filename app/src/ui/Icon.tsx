@@ -11,6 +11,7 @@ import dragIcon from "../../assets/icons/drag.svg";
 import exportIcon from "../../assets/icons/export.svg";
 import focusIcon from "../../assets/icons/focus.svg";
 import folderIcon from "../../assets/icons/folder.svg";
+import githubIcon from "../../assets/icons/github.svg";
 import globeIcon from "../../assets/icons/globe.svg";
 import imageIcon from "../../assets/icons/image.svg";
 import keyboardIcon from "../../assets/icons/keyboard.svg";
@@ -46,6 +47,7 @@ const ICONS = {
   export: exportIcon,
   focus: focusIcon,
   folder: folderIcon,
+  github: githubIcon,
   globe: globeIcon,
   image: imageIcon,
   keyboard: keyboardIcon,

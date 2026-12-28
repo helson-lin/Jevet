@@ -1,7 +1,8 @@
 import { JeveCore } from "jevet-native";
-import { Scroll, signal, Text, View } from "nsh";
+import { openUrl, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { FileDialog, isAvailable as desktopAvailable } from "nsh/desktop";
+import { APP_NAME, APP_VERSION, GITHUB_REPO_URL } from "../appInfo";
 import { type ExecutionProvider, GPU_PROVIDER, PROVIDER_NAMES, SUPPORTED_PROVIDERS } from "../executionProvider";
 import { type I18nKey, LOCALE_OPTIONS, type Locale, t } from "../i18n";
 import {
@@ -51,20 +52,31 @@ const PROVIDER_LABELS: Record<ExecutionProvider, I18nKey> = {
 function PrefRow(props: {
   title: string;
   subtitle?: string;
+  subtitleMono?: boolean;
   children?: any;
   borderTop?: boolean;
   disabled?: boolean;
 }) {
   return (
     <View
-      class={`min-h-10.5 flex-row items-center justify-between gap-3 px-3.5 py-2 ${motion.opacityFade} ${
+      class={`min-h-10.5 flex-row items-center justify-between gap-3 px-3.5 py-2.5 ${motion.opacityFade} ${
         props.borderTop ? "border-t border-border" : ""
       } ${props.disabled ? "opacity-45" : ""}`}
     >
       <View class="flex-1 min-w-0 gap-0.5">
-        <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+        <Text class="text-[13px] font-normal text-foreground">{props.title}</Text>
         <If when={props.subtitle}>
-          {(sub) => <Text class="text-xs text-muted-foreground">{sub()}</Text>}
+          {(sub) => (
+            <Text
+              class={
+                props.subtitleMono
+                  ? "truncate font-mono text-[11px] text-muted-foreground"
+                  : "text-xs leading-relaxed text-muted-foreground"
+              }
+            >
+              {sub()}
+            </Text>
+          )}
         </If>
       </View>
       {props.children}
@@ -107,7 +119,15 @@ export function SettingsDialog() {
         {/* Pinned Header + Tabs */}
         <View class="border-b border-border px-5 pt-4 pb-3 gap-3">
           <View class="flex-row items-center justify-between">
-            <Text class="text-base font-semibold text-popover-foreground">{t("settings")}</Text>
+            <View class="flex-row items-baseline gap-2">
+              <Text class="text-[15px] font-semibold text-popover-foreground">{t("settings")}</Text>
+              <Text
+                class="text-xs text-muted-foreground"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {`v${APP_VERSION}`}
+              </Text>
+            </View>
             <BaseButton
               accessibilityLabel={t("close")}
               onPress={closeSettingsModal}
@@ -168,6 +188,7 @@ export function SettingsDialog() {
                 <PrefRow
                   title={t("destination")}
                   subtitle={settings().outputDir}
+                  subtitleMono
                   borderTop
                 >
                   <Button
@@ -195,17 +216,34 @@ export function SettingsDialog() {
                     onPress={() => settingsTab.set("models")}
                   />
                 </PrefRow>
+
+                <PrefRow
+                  title={t("version")}
+                  subtitle={`${APP_NAME} v${APP_VERSION}${coreStatus().coreLoaded ? ` · Blood Core v${coreStatus().coreVersion}` : ""}`}
+                  borderTop
+                >
+                  <Button
+                    label="GitHub"
+                    icon="github"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => {
+                      void openUrl(GITHUB_REPO_URL);
+                    }}
+                  />
+                </PrefRow>
               </View>
             </View>
           </If>
 
           {/* TAB 2: AI MODELS */}
           <If when={settingsTab() === "models"}>
-            <View class="gap-3">
-              <Text class="text-xs font-semibold text-muted-foreground px-0.5">
-                {t("dlConfig")}
-              </Text>
-              <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
+            <View class="gap-4">
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground px-0.5">
+                  {t("dlConfig")}
+                </Text>
+                <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
                 <PrefRow title={t("mirror")}>
                   <Select
                     compact
@@ -233,7 +271,7 @@ export function SettingsDialog() {
 
                 <If when={settings().mirror === "customMirror"}>
                   <View class="border-t border-border px-3.5 py-2.5 gap-1.5">
-                    <Text class="text-xs font-medium text-foreground">{t("customMirror")}</Text>
+                    <Text class="text-xs text-muted-foreground">{t("customMirror")}</Text>
                     <Input
                       value={settings().mirrorUrl}
                       placeholder={t("mirrorUrlPlaceholder")}
@@ -250,6 +288,7 @@ export function SettingsDialog() {
                 <PrefRow
                   title={t("modelDir")}
                   subtitle={settings().modelDir}
+                  subtitleMono
                   borderTop
                 >
                   <View class="flex-row items-center gap-1.5">
@@ -290,11 +329,16 @@ export function SettingsDialog() {
                   />
                 </PrefRow>
               </View>
+              </View>
 
-              <Text class="text-xs font-semibold text-muted-foreground px-0.5 pt-1">
-                {`${t("builtinModels")} (${readyCount()}/${BUILTIN_MODEL_CATALOG.length})`}
-              </Text>
-              <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
+              <View class="gap-1.5">
+                <Text
+                  class="text-xs font-medium text-muted-foreground px-0.5"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {`${t("builtinModels")} (${readyCount()}/${BUILTIN_MODEL_CATALOG.length})`}
+                </Text>
+                <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
                 <Each of={BUILTIN_MODEL_CATALOG} key={(m) => m.filename}>
                   {(meta) => {
                     const status = () =>
@@ -315,7 +359,7 @@ export function SettingsDialog() {
                         <View class="flex-row items-center justify-between gap-2">
                           <View class="flex-1 min-w-0 gap-0.5">
                             <View class="flex-row items-center gap-1.5 flex-wrap">
-                              <Text class="text-sm font-semibold text-foreground">
+                              <Text class="text-[13px] font-medium text-foreground">
                                 {meta().name}
                               </Text>
                               <If when={isActive() && downloaded()}>
@@ -343,7 +387,10 @@ export function SettingsDialog() {
                                 )}
                               </If>
                             </View>
-                            <Text class="text-xs text-muted-foreground">
+                            <Text
+                              class="text-xs leading-relaxed text-muted-foreground"
+                              style={{ fontVariant: ["tabular-nums"] }}
+                            >
                               {`${t(meta().descKey)} · ${meta().dim} · ${meta().sizeLabel}`}
                             </Text>
                           </View>
@@ -435,12 +482,13 @@ export function SettingsDialog() {
                   }}
                 </Each>
               </View>
+              </View>
             </View>
           </If>
 
           {/* TAB 3: ENGINE AND HARDWARE ACCELERATION */}
           <If when={settingsTab() === "engine"}>
-            <View class="gap-3">
+            <View class="gap-4">
               {/* Runtime Status Banner */}
               {(() => {
                 const isReady = () => coreStatus().coreLoaded && coreStatus().ortInitialized;
@@ -462,7 +510,7 @@ export function SettingsDialog() {
                       />
                       <View class="flex-1 min-w-0 gap-0.5">
                         <Text
-                          class={`truncate text-sm font-semibold ${
+                          class={`truncate text-[13px] font-medium ${
                             previewUsesCpuFallback() ? "text-warning" : "text-accent-foreground"
                           }`}
                         >
@@ -489,10 +537,11 @@ export function SettingsDialog() {
                 );
               })()}
 
-              <Text class="text-xs font-semibold text-muted-foreground px-0.5">
-                {t("epSection")}
-              </Text>
-              <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground px-0.5">
+                  {t("epSection")}
+                </Text>
+                <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
                 <PrefRow title={t("ep")}>
                   <Select
                     compact
@@ -567,11 +616,13 @@ export function SettingsDialog() {
                   />
                 </PrefRow>
               </View>
+              </View>
 
-              <Text class="text-xs font-semibold text-muted-foreground px-0.5 pt-1">
-                {t("cpuSection")}
-              </Text>
-              <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground px-0.5">
+                  {t("cpuSection")}
+                </Text>
+                <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
                 <PrefRow title={t("threads")} subtitle={t("threadsSub")}>
                   <Slider
                     inline
@@ -628,6 +679,7 @@ export function SettingsDialog() {
                   </View>
                 </PrefRow>
               </View>
+              </View>
 
               {/* Collapsible Advanced Native Library Paths */}
               <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
@@ -640,8 +692,11 @@ export function SettingsDialog() {
                   class="flex-row items-center justify-between px-3.5 py-2.5 hover:bg-secondary/50"
                 >
                   <View class="gap-0.5">
-                    <Text class="text-xs font-semibold text-foreground">{t("advancedPaths")}</Text>
-                    <Text class="text-[11px] font-mono text-muted-foreground">
+                    <Text class="text-xs font-medium text-foreground">{t("advancedPaths")}</Text>
+                    <Text
+                      class="text-[11px] text-muted-foreground"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
                       {coreStatus().coreLoaded
                         ? `Blood Core v${coreStatus().coreVersion}`
                         : t("autoDiscover")}

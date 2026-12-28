@@ -1,5 +1,6 @@
-import { Image, List, platform, Text, View } from "nsh";
+import { Image, List, openUrl, platform, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, MenuButton, MenuItem, MenuSeparator } from "nsh/base";
+import { GITHUB_REPO_URL } from "../appInfo";
 import { LOCALE_OPTIONS, locale, t } from "../i18n";
 import {
   activeTool,
@@ -35,7 +36,10 @@ export function Sidebar(props: { onPickFiles: () => void }) {
   };
 
   return (
-    <View class="w-56 m-2 mr-0 justify-between rounded-2xl border border-sidebar-border bg-sidebar px-2.5 overflow-hidden">
+    <View
+      testID="sidebar-card"
+      class="w-56 m-2 mr-0 justify-between rounded-2xl border border-sidebar-border bg-sidebar px-2.5 overflow-hidden"
+    >
       <View class="flex-1 min-h-0">
         {/* Draggable top strip: right-aligned on macOS (clears traffic lights), left-aligned on Windows/Linux */}
         <View
@@ -59,10 +63,12 @@ export function Sidebar(props: { onPickFiles: () => void }) {
         {/* Brand */}
         <View desktop={{ windowDrag: true }} class="flex-row items-center gap-2.5 px-2 pt-1 pb-4">
           <Icon name="logo" size={34} tone="raw" />
-          <Text class="text-xl font-bold tracking-tight text-sidebar-foreground">Foldjay</Text>
-          <If when={locale() === "zh-CN"}>
-            <Text class="text-sm font-medium text-muted-foreground">叠羽</Text>
-          </If>
+          <View class="flex-row items-baseline gap-2">
+            <Text class="text-xl font-bold tracking-tight text-sidebar-foreground">Foldjay</Text>
+            <If when={locale() === "zh-CN"}>
+              <Text class="text-sm font-medium text-muted-foreground">叠羽</Text>
+            </If>
+          </View>
         </View>
 
         {/* Primary 4 Tools */}
@@ -87,10 +93,10 @@ export function Sidebar(props: { onPickFiles: () => void }) {
                     <Icon name={item().icon} size={14} tone="white" />
                   </View>
                   <Text
-                    class={`flex-1 truncate text-sm font-medium whitespace-nowrap ${
+                    class={`flex-1 truncate text-[13px] whitespace-nowrap ${
                       active()
-                        ? "text-accent-foreground"
-                        : "text-sidebar-foreground"
+                        ? "font-medium text-accent-foreground"
+                        : "font-normal text-sidebar-foreground"
                     }`}
                   >
                     {label()}
@@ -104,11 +110,11 @@ export function Sidebar(props: { onPickFiles: () => void }) {
         {/* Queue Header */}
         <View class="mt-4 flex-row items-center justify-between border-t border-sidebar-border pt-2.5 pb-1.5 px-1.5">
           <View class="flex-row items-center gap-1.5">
-            <Text class="text-xs font-semibold text-muted-foreground">{t("files")}</Text>
+            <Text class="text-xs font-medium text-muted-foreground">{t("files")}</Text>
             <If when={queue().length > 0}>
               <View class="min-w-4.5 items-center justify-center rounded bg-secondary px-1.5 py-0.5">
                 <Text
-                  class="text-[11px] font-mono font-medium text-muted-foreground"
+                  class="text-[11px] font-medium text-muted-foreground"
                   style={{ fontVariant: ["tabular-nums"] }}
                 >
                   {String(queue().length)}
@@ -185,11 +191,15 @@ export function Sidebar(props: { onPickFiles: () => void }) {
                           </If>
                         </View>
                         <View class="flex-1 min-w-0 gap-0.5">
-                          <Text class="truncate text-xs font-medium text-sidebar-foreground">
+                          <Text
+                            class={`truncate text-xs text-sidebar-foreground ${
+                              isSelected() ? "font-medium" : "font-normal"
+                            }`}
+                          >
                             {item().fileName}
                           </Text>
                           <Text
-                            class="h-4 truncate text-[11px] font-mono text-muted-foreground"
+                            class="h-4 truncate text-[11px] text-muted-foreground"
                             style={{ fontVariant: ["tabular-nums"] }}
                           >
                             {subText() || "—"}
@@ -276,10 +286,20 @@ export function Sidebar(props: { onPickFiles: () => void }) {
           class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-secondary/70 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade}`}
         >
           <Icon name="settings" size={15} tone="muted" />
-          <Text class="text-xs font-medium text-sidebar-foreground">{t("settings")}</Text>
+          <Text class="text-xs font-normal text-sidebar-foreground">{t("settings")}</Text>
         </BaseButton>
 
         <View class="flex-row items-center gap-0.5">
+          <BaseButton
+            accessibilityLabel={t("githubRepo")}
+            onPress={() => {
+              void openUrl(GITHUB_REPO_URL);
+            }}
+            class={`size-8 items-center justify-center rounded-(--radius) hover:bg-secondary/70 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade}`}
+          >
+            <Icon name="github" size={15} tone="muted" />
+          </BaseButton>
+
           <MenuButton
             accessibilityLabel={t("language")}
             items={LOCALE_OPTIONS.map((opt) => ({

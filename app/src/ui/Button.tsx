@@ -20,16 +20,25 @@ function variantClasses(variant: ButtonVariant): string {
   }
 }
 
-function labelClasses(variant: ButtonVariant): string {
+function labelClasses(variant: ButtonVariant, size: ButtonSize): string {
+  const weight =
+    variant === "primary" || variant === "destructive"
+      ? "font-medium"
+      : variant === "ghost"
+        ? "font-normal"
+        : size === "sm"
+          ? "font-normal"
+          : "font-medium";
+  const textSize = size === "sm" ? "text-xs" : "text-sm";
   switch (variant) {
     case "primary":
-      return "text-primary-foreground";
+      return `${textSize} ${weight} text-primary-foreground`;
     case "destructive":
-      return "text-destructive-foreground";
+      return `${textSize} ${weight} text-destructive-foreground`;
     case "ghost":
-      return "text-foreground";
+      return `${textSize} ${weight} text-muted-foreground`;
     default:
-      return "text-secondary-foreground";
+      return `${textSize} ${weight} text-secondary-foreground`;
   }
 }
 
@@ -76,7 +85,7 @@ export function Button(props: {
         <If when={props.icon}>
           <Icon name={props.icon!} size={14} tone={iconTone(variant())} />
         </If>
-        <Text class={`text-sm font-medium whitespace-nowrap ${labelClasses(variant())}`}>
+        <Text class={`whitespace-nowrap ${labelClasses(variant(), props.size ?? "md")}`}>
           {props.label}
         </Text>
       </View>

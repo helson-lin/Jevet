@@ -8,7 +8,7 @@ import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
 import { Stage } from "./src/components/Stage";
 import { StudioDock } from "./src/components/StudioDock";
-import { t } from "./src/i18n";
+import { headingTracking, t } from "./src/i18n";
 import {
   activeTool,
   addFiles,
@@ -160,11 +160,12 @@ export function App() {
     return platform.os === "macos" ? 64 : 0;
   };
   // Three 46pt buttons until Windows reports its caption area. Count the
-  // workspace's 24pt padding toward the 12pt gap next to those controls.
+  // workspace's 8pt outer padding toward the 12pt gap next to those controls,
+  // keeping at least 16pt header inset (24pt total) on platforms without right controls.
   const rightControlsInset = () => {
     const right = desktopAvailable ? titleBar().right : 0;
     const controls = right || (platform.os === "windows" ? 3 * 46 : 0);
-    return Math.max(0, controls + 12 - 24);
+    return Math.max(16, controls + 12 - 8);
   };
 
   return (
@@ -175,11 +176,11 @@ export function App() {
       </If>
 
       {/* Main Studio Workspace */}
-      <View class="flex-1 min-w-0 px-6 relative">
+      <View class="flex-1 min-w-0 px-2 relative">
         {/* Top Workspace Header */}
         <View
           desktop={{ windowDrag: true }}
-          class="h-14 flex-row items-center gap-3"
+          class="h-14 flex-row items-center gap-3 pl-4"
           style={{ paddingRight: rightControlsInset() }}
         >
           {/* Left: Sidebar reopen button (with macOS traffic-light clearance when sidebar collapsed) + Title & metadata */}
@@ -203,7 +204,7 @@ export function App() {
               <Text
                 testID="header-title"
                 role="header"
-                class="truncate text-base font-semibold tracking-tight text-foreground"
+                class={`truncate text-base font-semibold text-foreground ${headingTracking()}`}
               >
                 {t(activeTool())}
               </Text>
@@ -214,13 +215,13 @@ export function App() {
                     return `${sz.w} × ${sz.h} px`;
                   };
                   return (
-                    <View class="h-4 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
+                    <View class="h-4.5 flex-row items-center gap-1.5 min-w-0 overflow-hidden">
                       <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">
                         {item().fileName}
                       </Text>
                       <Text class="text-xs text-muted-foreground">·</Text>
                       <Text
-                        class="text-xs font-mono text-muted-foreground whitespace-nowrap"
+                        class="text-xs text-muted-foreground whitespace-nowrap"
                         style={{ fontVariant: ["tabular-nums"] }}
                       >
                         {dims()}
@@ -287,8 +288,8 @@ export function App() {
         {/* Center Image Canvas */}
         <Stage onPickFiles={() => void pickImagesFromDialog()} />
 
-        {/* Unified Single-Row Studio Dock (hidden in focus mode or empty queue) */}
-        <If when={cur() && !focusMode()} else={<View class="h-5" />}>
+        {/* Unified Single-Row Studio Dock (hidden in focus mode or empty queue; h-2 aligns Stage bottom with Sidebar m-2) */}
+        <If when={cur() && !focusMode()} else={<View class="h-2" />}>
           <StudioDock />
         </If>
 

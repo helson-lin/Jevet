@@ -117,7 +117,7 @@ export function StudioDock() {
   };
 
   return (
-    <View class="h-15 flex-row items-center justify-between gap-3">
+    <View class="h-13.5 mb-2 flex-row items-center justify-between gap-3 px-1">
       {/* Left Cluster: Active Tool Controls */}
       <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
         {/* CUTOUT: Edge Editor inline */}
@@ -263,26 +263,28 @@ export function StudioDock() {
         <If when={tool() === "resize"}>
           <View class="flex-row items-center gap-2.5">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-xs font-medium text-muted-foreground">{t("width")}</Text>
+              <Text class="text-xs font-medium text-muted-foreground whitespace-nowrap">{t("width")}</Text>
               <Input
                 value={String(sizeForItem(item()).w)}
                 keyboardType="decimal-pad"
                 accessibilityLabel={t("width")}
                 onChange={({ value }) => onResizeInput("w", value)}
                 class="h-8.5 w-20 rounded-(--radius) border border-input bg-card px-2 text-right font-mono text-sm text-foreground"
+                style={{ fontVariant: ["tabular-nums"] }}
               />
             </View>
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-xs font-medium text-muted-foreground">{t("height")}</Text>
+              <Text class="text-xs font-medium text-muted-foreground whitespace-nowrap">{t("height")}</Text>
               <Input
                 value={String(sizeForItem(item()).h)}
                 keyboardType="decimal-pad"
                 accessibilityLabel={t("height")}
                 onChange={({ value }) => onResizeInput("h", value)}
                 class="h-8.5 w-20 rounded-(--radius) border border-input bg-card px-2 text-right font-mono text-sm text-foreground"
+                style={{ fontVariant: ["tabular-nums"] }}
               />
             </View>
-            <Text class="text-xs text-muted-foreground">px</Text>
+            <Text class="text-xs text-muted-foreground whitespace-nowrap">px</Text>
             <Checkbox
               label={t("lock")}
               checked={lockAspect()}

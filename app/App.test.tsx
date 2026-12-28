@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { APP_VERSION, GITHUB_REPO_URL } from "./src/appInfo";
 import { uriToLocalPath } from "./src/fileUri";
 
 const MOCK_CORE_STATUS = {
@@ -131,9 +132,14 @@ test("switches tools, opens Settings 3 tabs (General / AI Models / Engine & Core
   await app.waitFor("调整尺寸");
   await app.press("智能抠图");
 
-  // 3. Open Settings -> inspect AI Models tab & Engine/CoreML tab
+  // 3. Open Settings -> inspect version, AI Models tab & Engine/CoreML tab
+  await app.press("GitHub 仓库");
+  expect(app.openedUrls()).toEqual([GITHUB_REPO_URL]);
+
   await app.press("设置");
   await app.waitFor("默认输出目录");
+  await app.waitFor(`v${APP_VERSION}`);
+  await app.waitFor(`Foldjay v${APP_VERSION} · Blood Core v0.1.0`);
 
   await app.press("AI 模型");
   await app.waitFor("模型下载配置");
@@ -217,6 +223,11 @@ for (const { width, caption, locale, choose, first, last, more, toggle, reset } 
     await app.waitFor(choose);
 
     const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+
+    // Empty state: stage card bottom aligns flush with the inset sidebar card bottom (8pt inset).
+    const sidebarBox = app.layout("sidebar-card")!;
+    const stageBox = app.layout("stage-card")!;
+    expect(Math.abs((stageBox.y + stageBox.height) - (sidebarBox.y + sidebarBox.height))).toBeLessThanOrEqual(1);
 
     // Open sidebar on Windows: toggle icon is left-aligned and shares the 28pt centerline.
     const openToggle = app.layout(toggle)!;

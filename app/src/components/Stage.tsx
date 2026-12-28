@@ -2,7 +2,7 @@ import { Image, ShaderEffect, ShaderTransition, signal, Text, View } from "nsh";
 import { Button as BaseButton, Slider as BaseSlider } from "nsh/base";
 import { PROVIDER_NAMES } from "../executionProvider";
 import { uriToLocalPath } from "../fileUri";
-import { t } from "../i18n";
+import { headingTracking, t } from "../i18n";
 import {
   activeTool,
   addFiles,
@@ -51,6 +51,7 @@ export function Stage(props: { onPickFiles: () => void }) {
 
   return (
     <View
+      testID="stage-card"
       onFileDragEnter={() => draggingFiles.set(true)}
       onFileDragLeave={() => draggingFiles.set(false)}
       onFileDrop={(e) => {
@@ -61,7 +62,7 @@ export function Stage(props: { onPickFiles: () => void }) {
       onLayout={({ bounds }) => {
         if (bounds.size.width > 0) stageWidth.set(bounds.size.width);
       }}
-      class={`flex-1 min-h-0 overflow-hidden rounded-xl relative border ${
+      class={`flex-1 min-h-0 overflow-hidden rounded-2xl relative border ${
         item()
           ? "border-border bg-surface-inset"
           : "border-dashed border-border bg-surface-inset"
@@ -69,7 +70,7 @@ export function Stage(props: { onPickFiles: () => void }) {
     >
       {/* Non-shifting drag highlight overlay (constant outer 1px border) */}
       <If when={draggingFiles()}>
-        <View class="absolute inset-0 z-10 rounded-xl border-2 border-dashed border-primary bg-accent/35 pointer-events-none" />
+        <View class="absolute inset-0 z-10 rounded-2xl border-2 border-dashed border-primary bg-accent/35 pointer-events-none" />
       </If>
 
       <If
@@ -79,9 +80,9 @@ export function Stage(props: { onPickFiles: () => void }) {
             <View class="size-12 items-center justify-center rounded-2xl border border-border bg-card">
               <Icon name="image" size={24} tone={draggingFiles() ? "primary" : "muted"} />
             </View>
-            <View class="items-center gap-1">
-              <Text class="text-lg font-semibold text-foreground">{t("drop")}</Text>
-              <Text class="text-xs text-muted-foreground">
+            <View class="items-center gap-1.5">
+              <Text class={`text-lg font-semibold text-foreground ${headingTracking()}`}>{t("drop")}</Text>
+              <Text class="text-xs tracking-wide text-muted-foreground">
                 PNG · JPEG · WebP · HEIC · GIF · BMP
               </Text>
             </View>
@@ -266,7 +267,7 @@ export function Stage(props: { onPickFiles: () => void }) {
                     </Text>
                     <View class="h-3 w-px bg-white/20" />
                     <Text
-                      class="text-[11px] font-mono text-white/75 whitespace-nowrap"
+                      class="text-[11px] text-white/75 whitespace-nowrap"
                       style={{ fontVariant: ["tabular-nums"] }}
                     >
                       {`${modelMetaFor(settings().selectedModel).name} · ${PROVIDER_NAMES[settings().ep]}`}

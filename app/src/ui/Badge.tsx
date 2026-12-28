@@ -32,14 +32,14 @@ function textClass(tone: BadgeTone): string {
   }
 }
 
-export function Badge(props: { label: string; tone?: BadgeTone; class?: string }) {
+export function Badge(props: { label: string; tone?: BadgeTone; class?: string; labelClass?: string }) {
   const tone = () => props.tone ?? "neutral";
   return (
     <View
       class={`flex-row items-center justify-center rounded-(--radius-inset) border px-2 py-0.5 ${containerClass(tone())} ${props.class ?? ""}`}
     >
       <Text
-        class={`text-xs font-medium whitespace-nowrap ${textClass(tone())}`}
+        class={`text-[11px] font-medium whitespace-nowrap ${textClass(tone())} ${props.labelClass ?? ""}`}
         style={{ fontVariant: ["tabular-nums"] }}
       >
         {props.label}

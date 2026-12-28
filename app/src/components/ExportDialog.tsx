@@ -109,7 +109,7 @@ export function ExportDialog() {
                       {outName()}
                     </Text>
                     <Text
-                      class="text-[11px] font-mono text-muted-foreground"
+                      class="text-[11px] text-muted-foreground"
                       style={{ fontVariant: ["tabular-nums"] }}
                     >
                       {`${sz().w} × ${sz().h} px`}

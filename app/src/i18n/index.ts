@@ -132,6 +132,8 @@ const DICT = {
   logs: ["运行日志", "Activity log", "ログ"],
   shortcut: ["快捷键", "Shortcuts", "ショートカット"],
   backSettings: ["返回设置", "Back to Settings", "設定に戻る"],
+  version: ["版本", "Version", "バージョン"],
+  githubRepo: ["GitHub 仓库", "GitHub Repository", "GitHub リポジトリ"],
 
   // Settings -> AI Models
   dlConfig: ["模型下载配置", "Model Download", "モデルダウンロード設定"],
@@ -361,8 +363,14 @@ export function t(key: I18nKey): string {
   return DICT[key][LOCALE_INDEX[locale()]];
 }
 
+/** Slight negative tracking suits large Latin headings, not CJK glyphs. */
+export function headingTracking(): string {
+  return locale() === "en" ? "tracking-tight" : "";
+}
+
 export function formatCount(n: number): string {
   const loc = locale();
   if (loc === "en") return `${n} ${n === 1 ? "image" : "images"}`;
+  if (loc === "ja") return `${n}${t("countUnit")}`;
   return `${n} ${t("countUnit")}`;
 }

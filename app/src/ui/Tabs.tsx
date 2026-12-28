@@ -49,7 +49,12 @@ export function SidebarTabs<T extends string>(props: {
               <If when={item().badge}>
                 {(b) => (
                   <View class="rounded-full bg-muted px-1.5 py-0.5">
-                    <Text class="text-xs font-mono text-muted-foreground">{b()}</Text>
+                    <Text
+                      class="text-xs text-muted-foreground"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {b()}
+                    </Text>
                   </View>
                 )}
               </If>
@@ -91,8 +96,8 @@ export function SegmentedTabs<T extends string>(props: {
               class="flex-1 items-center justify-center rounded-(--radius-inset) px-3 py-1 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Text
-                class={`text-xs font-medium whitespace-nowrap ${
-                  active() ? "text-foreground" : "text-muted-foreground"
+                class={`text-xs whitespace-nowrap ${
+                  active() ? "font-medium text-foreground" : "font-normal text-muted-foreground"
                 }`}
               >
                 {opt().label}

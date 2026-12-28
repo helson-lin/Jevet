@@ -14,6 +14,7 @@
     "picker": true,
     "clipboard": true,
     "homeDir": true,
+    "openUrl": true,
     "fs": {
       "read": ["${homeDir}"],
       "write": ["${homeDir}"]

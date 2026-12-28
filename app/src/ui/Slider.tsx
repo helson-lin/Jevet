@@ -38,7 +38,7 @@ export function Slider(props: {
   const badge = (
     <View class="min-w-11 h-6.5 items-center justify-center rounded-md border border-border bg-surface-inset px-2">
       <Text
-        class="text-xs font-mono font-semibold text-foreground"
+        class="text-xs font-medium text-foreground"
         style={{ fontVariant: ["tabular-nums"] }}
       >
         {props.valueLabel ?? String(props.value)}

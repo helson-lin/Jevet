@@ -104,7 +104,8 @@ export function SecondaryDialogs() {
                     </Text>
                     <Badge
                       label={entry().level.toUpperCase()}
-                      class="w-14"
+                      class="w-15"
+                      labelClass="text-[11px] font-semibold tracking-wider"
                       tone={
                         entry().level === "error"
                           ? "destructive"

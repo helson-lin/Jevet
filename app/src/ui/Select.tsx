@@ -53,7 +53,9 @@ export function Select(props: {
       itemClass={
         hasRichItems()
           ? "group rounded-(--radius-inset) px-2.5 py-2 text-sm text-popover-foreground focus:bg-primary focus:text-primary-foreground selected:bg-secondary/70 disabled:opacity-40"
-          : "group flex-row items-center justify-between rounded-(--radius-inset) px-2.5 py-1.5 text-sm text-popover-foreground focus:bg-primary focus:text-primary-foreground selected:font-semibold disabled:opacity-40"
+          : `group flex-row items-center justify-between rounded-(--radius-inset) px-2.5 py-1.5 ${
+              props.compact ? "text-[13px]" : "text-sm"
+            } text-popover-foreground focus:bg-primary focus:text-primary-foreground selected:font-medium disabled:opacity-40`
       }
       renderItem={
         hasRichItems()
@@ -68,7 +70,10 @@ export function Select(props: {
                     <If when={rich?.badge}>
                       {(tag) => (
                         <View class="rounded bg-secondary px-1.5 py-0.5 group-focus:bg-primary-foreground/18">
-                          <Text class="text-[10px] font-medium text-muted-foreground group-focus:text-primary-foreground whitespace-nowrap">
+                          <Text
+                            class="text-[11px] font-medium text-muted-foreground group-focus:text-primary-foreground whitespace-nowrap"
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
                             {tag()}
                           </Text>
                         </View>
@@ -94,7 +99,13 @@ export function Select(props: {
           <If when={props.leadingIcon}>
             {(ic) => <Icon name={ic()} size={14} tone="muted" />}
           </If>
-          <Text class="flex-1 truncate text-sm font-medium text-foreground">{selectedTitle()}</Text>
+          <Text
+            class={`flex-1 truncate text-foreground ${
+              props.compact ? "text-[13px] font-normal" : "text-sm font-medium"
+            }`}
+          >
+            {selectedTitle()}
+          </Text>
           <Icon name="chevron-down" size={13} tone="muted" />
         </View>
       }

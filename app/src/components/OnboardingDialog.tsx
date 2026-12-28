@@ -1,7 +1,7 @@
 import { platform, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { DEFAULT_PROVIDER } from "../executionProvider";
-import { type Locale, LOCALE_OPTIONS, t } from "../i18n";
+import { headingTracking, type Locale, LOCALE_OPTIONS, t } from "../i18n";
 import {
   appBooting,
   type AppearanceMode,
@@ -55,10 +55,10 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
           <View class="flex-1 justify-center gap-5">
             <View class="items-center gap-2 pt-1">
               <Icon name="logo" size={50} tone="raw" />
-              <Text class="text-xl font-bold tracking-tight text-popover-foreground">
+              <Text class={`text-xl font-bold text-popover-foreground ${headingTracking()}`}>
                 {t("obStep1Title")}
               </Text>
-              <Text class="h-4 text-center text-xs text-muted-foreground">
+              <Text class="max-w-108 text-center text-xs leading-relaxed text-muted-foreground">
                 {t("obStep1Sub")}
               </Text>
             </View>
@@ -73,7 +73,7 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
                   <Icon name="wand" size={15} tone="white" />
                 </View>
                 <Text class="text-xs font-semibold text-foreground">{t("obFeatCut")}</Text>
-                <Text class="text-[11px] text-muted-foreground">{t("obFeatCutDesc")}</Text>
+                <Text class="text-[11px] leading-relaxed text-muted-foreground">{t("obFeatCutDesc")}</Text>
               </View>
 
               <View class="flex-1 min-h-30 gap-2 rounded-xl border border-border bg-surface-inset p-3.5">
@@ -84,7 +84,7 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
                   <Icon name="compress" size={15} tone="white" />
                 </View>
                 <Text class="text-xs font-semibold text-foreground">{t("obFeatOpt")}</Text>
-                <Text class="text-[11px] text-muted-foreground">{t("obFeatOptDesc")}</Text>
+                <Text class="text-[11px] leading-relaxed text-muted-foreground">{t("obFeatOptDesc")}</Text>
               </View>
 
               <View class="flex-1 min-h-30 gap-2 rounded-xl border border-border bg-surface-inset p-3.5">
@@ -95,7 +95,7 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
                   <Icon name="shield" size={15} tone="white" />
                 </View>
                 <Text class="text-xs font-semibold text-foreground">{t("obFeatPriv")}</Text>
-                <Text class="text-[11px] text-muted-foreground">{t("obFeatPrivDesc")}</Text>
+                <Text class="text-[11px] leading-relaxed text-muted-foreground">{t("obFeatPrivDesc")}</Text>
               </View>
             </View>
 
@@ -137,10 +137,10 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
         <If when={step() === 1}>
           <View class="flex-1 gap-4 pt-1">
             <View class="gap-1">
-              <Text class="text-lg font-bold tracking-tight text-popover-foreground">
+              <Text class={`text-lg font-bold text-popover-foreground ${headingTracking()}`}>
                 {t("obStep2Title")}
               </Text>
-              <Text class="text-xs text-muted-foreground">{t("obStep2Sub")}</Text>
+              <Text class="text-xs leading-relaxed text-muted-foreground">{t("obStep2Sub")}</Text>
             </View>
 
             {/* Engine and hardware acceleration */}
@@ -148,7 +148,10 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
               <View class="flex-row items-center justify-between gap-3 px-3.5 py-3">
                 <View class="flex-1 min-w-0 gap-0.5">
                   <Text class="text-sm font-medium text-foreground">{t("obNativeEngine")}</Text>
-                  <Text class="text-xs font-mono text-muted-foreground">
+                  <Text
+                    class="text-xs text-muted-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
                     {coreStatus().coreLoaded
                       ? `Blood Core v${coreStatus().coreVersion} · ONNX Runtime 1.21.0`
                       : t("obChecking")}
@@ -236,7 +239,10 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
                                 )}
                               </If>
                             </View>
-                            <Text class="text-xs text-muted-foreground">
+                            <Text
+                              class="text-xs leading-relaxed text-muted-foreground"
+                              style={{ fontVariant: ["tabular-nums"] }}
+                            >
                               {`${t(meta().descKey)} · ${meta().sizeLabel}`}
                             </Text>
                           </View>
@@ -299,40 +305,53 @@ export function OnboardingDialog(props: { onPickFiles: () => void }) {
         <If when={step() === 2}>
           <View class="flex-1 gap-4 pt-1">
             <View class="gap-1">
-              <Text class="text-lg font-bold tracking-tight text-popover-foreground">
+              <Text class={`text-lg font-bold text-popover-foreground ${headingTracking()}`}>
                 {t("obStep3Title")}
               </Text>
-              <Text class="text-xs text-muted-foreground">{t("obStep3Sub")}</Text>
+              <Text class="text-xs leading-relaxed text-muted-foreground">{t("obStep3Sub")}</Text>
             </View>
 
             <View class="rounded-xl border border-border bg-surface-inset overflow-hidden">
-              <View class="gap-0.5 px-4 py-3">
+              <View class="gap-1 px-4 py-3">
                 <Text class="text-sm font-semibold text-foreground">{tipTitle(1)}</Text>
-                <Text class="text-xs text-muted-foreground">{t("obTip1Desc")}</Text>
+                <Text class="text-xs leading-relaxed text-muted-foreground">{t("obTip1Desc")}</Text>
               </View>
-              <View class="gap-0.5 border-t border-border px-4 py-3">
+              <View class="gap-1 border-t border-border px-4 py-3">
                 <Text class="text-sm font-semibold text-foreground">{tipTitle(2)}</Text>
-                <Text class="text-xs text-muted-foreground">{t("obTip2Desc")}</Text>
+                <Text class="text-xs leading-relaxed text-muted-foreground">{t("obTip2Desc")}</Text>
               </View>
-              <View class="gap-0.5 border-t border-border px-4 py-3">
+              <View class="gap-1 border-t border-border px-4 py-3">
                 <Text class="text-sm font-semibold text-foreground">{tipTitle(3)}</Text>
-                <Text class="text-xs text-muted-foreground">{t("obTip3Desc")}</Text>
+                <Text class="text-xs leading-relaxed text-muted-foreground">{t("obTip3Desc")}</Text>
               </View>
             </View>
 
             <View class="flex-row items-center justify-between gap-3 pt-1">
               <View class="flex-row items-center gap-3">
-                <Text class="font-mono text-xs text-muted-foreground">
-                  {`${platform.os === "macos" ? "⌘" : "Ctrl+"}O ${t("shortAdd")}`}
-                </Text>
-                <Text class="text-xs text-muted-foreground">·</Text>
-                <Text class="font-mono text-xs text-muted-foreground">
-                  {`${platform.os === "macos" ? "⌘" : "Ctrl+"}E ${t("export")}`}
-                </Text>
-                <Text class="text-xs text-muted-foreground">·</Text>
-                <Text class="font-mono text-xs text-muted-foreground">
-                  {`${platform.os === "macos" ? "⌘" : "Ctrl+"}, ${t("settings")}`}
-                </Text>
+                <View class="flex-row items-center gap-1.5">
+                  <View class="rounded border border-border bg-surface-inset px-1.5 py-0.5">
+                    <Text class="font-mono text-[11px] font-medium text-muted-foreground">
+                      {`${platform.os === "macos" ? "⌘" : "Ctrl+"}O`}
+                    </Text>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">{t("shortAdd")}</Text>
+                </View>
+                <View class="flex-row items-center gap-1.5">
+                  <View class="rounded border border-border bg-surface-inset px-1.5 py-0.5">
+                    <Text class="font-mono text-[11px] font-medium text-muted-foreground">
+                      {`${platform.os === "macos" ? "⌘" : "Ctrl+"}E`}
+                    </Text>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">{t("export")}</Text>
+                </View>
+                <View class="flex-row items-center gap-1.5">
+                  <View class="rounded border border-border bg-surface-inset px-1.5 py-0.5">
+                    <Text class="font-mono text-[11px] font-medium text-muted-foreground">
+                      {`${platform.os === "macos" ? "⌘" : "Ctrl+"},`}
+                    </Text>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">{t("settings")}</Text>
+                </View>
               </View>
               <Button
                 label={t("obPickFirst")}
