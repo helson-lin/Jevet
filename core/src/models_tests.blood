@@ -1,0 +1,72 @@
+/// Unit tests for ONNX model catalog, normalization resolution, and directory scanning.
+namespace jevet_core
+
+test "builtin_models contains all 6 Jevet models with expected metadata" {
+    let models = builtin_models()
+    assert models.len() == 6u64
+
+    let .Some(silueta) = find_model_spec("/opt/models/silueta.onnx") else {
+        assert false
+        return
+    }
+    assert silueta.width == 320u32
+    assert silueta.height == 320u32
+    assert silueta.md5 == "55e59e0d8062d2f5d013f4725ee84782"
+    assert silueta.norm_mode == "imagenet"
+
+    let .Some(rmbg) = find_model_spec("C:\\Users\\demo\\Models\\RMBG-1.4.ONNX") else {
+        assert false
+        return
+    }
+    assert rmbg.width == 1024u32
+    assert rmbg.height == 1024u32
+    assert rmbg.norm_mode == "rmbg"
+
+    assert find_model_spec("/tmp/custom_unknown.onnx").is_none()
+}
+
+test "resolve_norm_mode handles auto detection and explicit overrides" {
+    assert resolve_norm_mode("/dir/silueta.onnx", "auto") == "imagenet"
+    assert resolve_norm_mode("/dir/rmbg-1.4.onnx", "auto") == "rmbg"
+    assert resolve_norm_mode("/dir/custom_rmbg-1.4_fp16.onnx", "auto") == "rmbg"
+    assert resolve_norm_mode("/dir/unknown.onnx", "") == "imagenet"
+    assert resolve_norm_mode("/dir/silueta.onnx", "UNIT") == "unit"
+    assert resolve_norm_mode("/dir/silueta.onnx", "rmbg") == "rmbg"
+}
+
+test "scan_model_dir detects missing, corrupt, and valid cached models" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        // Corrupt silueta.onnx (wrong bytes, no matching sidecar)
+        std.sys.write_text("/m/silueta.onnx", "corrupt payload")?
+        // Valid u2net.onnx verified via sidecar .md5
+        std.sys.write_text("/m/u2net.onnx", "placeholder")?
+        std.sys.write_text("/m/u2net.onnx.md5", "60024c5c889badc19c04ad937298a77b")?
+
+        let report = scan_model_dir("/m")
+        assert report.model_dir == "/m"
+        assert report.models.len() == 6u64
+
+        let found_silueta: bool = false
+        let found_u2net: bool = false
+        let found_rmbg: bool = false
+        for st in report.models {
+            if st.filename == "silueta.onnx" {
+                found_silueta = true
+                assert st.exists
+                assert !st.downloaded
+                assert st.file_size == 15u64
+            } else if st.filename == "u2net.onnx" {
+                found_u2net = true
+                assert st.exists
+                assert st.downloaded
+            } else if st.filename == "rmbg-1.4.onnx" {
+                found_rmbg = true
+                assert !st.exists
+                assert !st.downloaded
+                assert st.file_size == 0u64
+            }
+        }
+        assert found_silueta && found_u2net && found_rmbg
+    }
+}

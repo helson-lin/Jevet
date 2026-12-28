@@ -1,0 +1,423 @@
+/// Pure-Blood image probing, resizing, cropping, format conversion, and ICO encoding.
+namespace jevet_core
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ImageInfo {
+    pub format: str,
+    pub mime: str,
+    pub width: u32,
+    pub height: u32,
+    pub channels: u8,
+    pub has_alpha: bool,
+    pub byte_size: u64,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct CompressOptions {
+    pub width: u32 = 0u32,
+    pub height: u32 = 0u32,
+    /// Fit mode: "contain" (default), "cover", "fill", or "inside".
+    pub fit: str = "contain",
+    /// Resampling filter: "lanczos" (default), "bicubic", "bilinear", or "nearest".
+    pub filter: str = "lanczos",
+    /// Output format: "png", "jpeg" / "jpg", "webp", "bmp", "gif", "qoi", "ico".
+    pub format: str = "png",
+    /// Quality 1..100 for lossy formats (JPEG).
+    pub quality: u32 = 85u32,
+    /// Optional hex background color ("#ffffff" or "ffffff") when flattening alpha.
+    pub bg_hex: str = "#ffffff",
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct CompressResult {
+    pub orig_w: u32,
+    pub orig_h: u32,
+    pub out_w: u32,
+    pub out_h: u32,
+    pub orig_bytes: u64,
+    pub out_bytes: u64,
+    pub format: str,
+    pub elapsed_ms: f64,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct ResizePlan {
+    pub scale_w: u32,
+    pub scale_h: u32,
+    pub crop_x: u32,
+    pub crop_y: u32,
+    pub crop_w: u32,
+    pub crop_h: u32,
+}
+
+pub fn format_name(f: image.Format) -> str {
+    match f {
+        .Png => "png"
+        .Jpeg => "jpeg"
+        .Gif => "gif"
+        .Webp => "webp"
+        .Bmp => "bmp"
+        .Qoi => "qoi"
+        .Ppm => "ppm"
+    }
+}
+
+priv fn parse_hex_nibble(b: u8) -> Option<u32> {
+    if b >= 48u8 && b <= 57u8 {
+        return .Some((b - 48u8).to_u32())
+    }
+    if b >= 65u8 && b <= 70u8 {
+        return .Some((b - 65u8 + 10u8).to_u32())
+    }
+    if b >= 97u8 && b <= 102u8 {
+        return .Some((b - 97u8 + 10u8).to_u32())
+    }
+    .None
+}
+
+/// Parses a 6-digit hex color ("#RRGGBB" or "RRGGBB") into a packed `0x00RRGGBB` u32.
+pub fn parse_hex_rgb(hex: str) -> u32 fails { CoreError } {
+    let trimmed = hex.trim()
+    let s = if trimmed.starts_with("#") {
+        trimmed[1u64..trimmed.len()].clone()
+    } else {
+        trimmed
+    }
+    if s.len() != 6u64 {
+        fail CoreError.InvalidArgument { message: "invalid hex RGB color: ${hex}" }
+    }
+    let acc: u32 = 0u32
+    for i in 0u64..6u64 {
+        let .Some(nib) = parse_hex_nibble(s.byte(i)) else {
+            fail CoreError.InvalidArgument { message: "invalid hex digit in color: ${hex}" }
+        }
+        acc = (acc << 4u32) | nib
+    }
+    acc
+}
+
+pub fn parse_filter(name: str) -> image.Filter {
+    let lower = ascii_lower(name.trim())
+    if lower == "nearest" {
+        return .Nearest
+    }
+    if lower == "bilinear" {
+        return .Bilinear
+    }
+    if lower == "bicubic" {
+        return .Bicubic
+    }
+    .Lanczos
+}
+
+/// Computes target resize + optional center-crop dimensions for the given fit mode.
+pub fn compute_resize_plan(
+    orig_w: u32,
+    orig_h: u32,
+    req_w: u32,
+    req_h: u32,
+    fit: str,
+) -> ResizePlan fails { CoreError } {
+    if orig_w == 0u32 || orig_h == 0u32 {
+        fail CoreError.InvalidArgument { message: "source image has zero dimension" }
+    }
+    if req_w == 0u32 && req_h == 0u32 {
+        return ResizePlan {
+            scale_w: orig_w,
+            scale_h: orig_h,
+            crop_x: 0u32,
+            crop_y: 0u32,
+            crop_w: orig_w,
+            crop_h: orig_h,
+        }
+    }
+
+    let mode = ascii_lower(fit.trim())
+    let ow = orig_w.to_f64()
+    let oh = orig_h.to_f64()
+
+    // Only one target dimension specified -> preserve aspect ratio
+    if req_w > 0u32 && req_h == 0u32 {
+        if mode == "inside" && orig_w <= req_w {
+            return ResizePlan {
+                scale_w: orig_w,
+                scale_h: orig_h,
+                crop_x: 0u32,
+                crop_y: 0u32,
+                crop_w: orig_w,
+                crop_h: orig_h,
+            }
+        }
+        let nh = ((oh * req_w.to_f64() / ow) + 0.5).to_u32()
+        let safe_h = if nh < 1u32 { 1u32 } else { nh }
+        return ResizePlan {
+            scale_w: req_w,
+            scale_h: safe_h,
+            crop_x: 0u32,
+            crop_y: 0u32,
+            crop_w: req_w,
+            crop_h: safe_h,
+        }
+    }
+    if req_h > 0u32 && req_w == 0u32 {
+        if mode == "inside" && orig_h <= req_h {
+            return ResizePlan {
+                scale_w: orig_w,
+                scale_h: orig_h,
+                crop_x: 0u32,
+                crop_y: 0u32,
+                crop_w: orig_w,
+                crop_h: orig_h,
+            }
+        }
+        let nw = ((ow * req_h.to_f64() / oh) + 0.5).to_u32()
+        let safe_w = if nw < 1u32 { 1u32 } else { nw }
+        return ResizePlan {
+            scale_w: safe_w,
+            scale_h: req_h,
+            crop_x: 0u32,
+            crop_y: 0u32,
+            crop_w: safe_w,
+            crop_h: req_h,
+        }
+    }
+
+    // Both dimensions specified
+    if mode == "fill" {
+        return ResizePlan {
+            scale_w: req_w,
+            scale_h: req_h,
+            crop_x: 0u32,
+            crop_y: 0u32,
+            crop_w: req_w,
+            crop_h: req_h,
+        }
+    }
+
+    let rw = req_w.to_f64() / ow
+    let rh = req_h.to_f64() / oh
+
+    if mode == "cover" {
+        let scale = if rw > rh { rw } else { rh }
+        let sw_raw = (ow * scale + 0.5).to_u32()
+        let sh_raw = (oh * scale + 0.5).to_u32()
+        let sw = if sw_raw < req_w { req_w } else { sw_raw }
+        let sh = if sh_raw < req_h { req_h } else { sh_raw }
+        let cx = (sw - req_w) / 2u32
+        let cy = (sh - req_h) / 2u32
+        return ResizePlan {
+            scale_w: sw,
+            scale_h: sh,
+            crop_x: cx,
+            crop_y: cy,
+            crop_w: req_w,
+            crop_h: req_h,
+        }
+    }
+
+    // "contain" or "inside"
+    let scale = if rw < rh { rw } else { rh }
+    if mode == "inside" && scale >= 1.0 {
+        return ResizePlan {
+            scale_w: orig_w,
+            scale_h: orig_h,
+            crop_x: 0u32,
+            crop_y: 0u32,
+            crop_w: orig_w,
+            crop_h: orig_h,
+        }
+    }
+    let sw_raw = (ow * scale + 0.5).to_u32()
+    let sh_raw = (oh * scale + 0.5).to_u32()
+    let sw = if sw_raw < 1u32 { 1u32 } else { sw_raw }
+    let sh = if sh_raw < 1u32 { 1u32 } else { sh_raw }
+    ResizePlan {
+        scale_w: sw,
+        scale_h: sh,
+        crop_x: 0u32,
+        crop_y: 0u32,
+        crop_w: sw,
+        crop_h: sh,
+    }
+}
+
+/// Crops an RGBA8 `image.Image` to the rectangle `(x, y, w, h)`.
+pub fn crop_rgba(src: image.Image, x: u32, y: u32, w: u32, h: u32) -> image.Image fails { CoreError } {
+    if w == 0u32 || h == 0u32 || x + w > src.w || y + h > src.h {
+        fail CoreError.InvalidArgument {
+            message: "crop (${x},${y},${w}x${h}) out of bounds for ${src.w}x${src.h}",
+        }
+    }
+    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
+    let row_bytes = w.to_u64() * 4u64
+    let src_stride = src.w.to_u64() * 4u64
+    for row in 0u32..h {
+        let start = (y + row).to_u64() * src_stride + x.to_u64() * 4u64
+        for col_b in 0u64..row_bytes {
+            out.push(src.pixels[start + col_b])
+        }
+    }
+    image.Image { w, h, pixels: move out }
+}
+
+/// Encodes an RGBA8 image into a standard Windows `.ico` container with embedded PNG payload.
+/// Automatically fits within ICO's 256×256 single-entry limit while preserving aspect ratio.
+pub fn encode_ico(src: image.Image) -> Vec<u8> fails { CoreError } {
+    let icon_img = if src.w > 256u32 || src.h > 256u32 {
+        let plan = compute_resize_plan(src.w, src.h, 256u32, 256u32, "contain")?
+        image.resample(src, plan.scale_w, plan.scale_h, .Lanczos) catch {
+            e => fail image_error_to_core(e)
+        }
+    } else {
+        image.Image { w: src.w, h: src.h, pixels: src.pixels.clone() }
+    }
+
+    let iw = icon_img.w
+    let ih = icon_img.h
+    let png_payload = image.png_encode(icon_img) catch {
+        e => fail image_error_to_core(e)
+    }
+
+    // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG payload
+    let buf = std.bytes.Bytes.with_capacity(22u64 + png_payload.len())
+    buf.push_u16_le(0u16) // reserved
+    buf.push_u16_le(1u16) // type = 1 (ICO)
+    buf.push_u16_le(1u16) // image count = 1
+    buf.push_byte(if iw >= 256u32 { 0u8 } else { iw.to_u8() })
+    buf.push_byte(if ih >= 256u32 { 0u8 } else { ih.to_u8() })
+    buf.push_byte(0u8) // color count
+    buf.push_byte(0u8) // reserved
+    buf.push_u16_le(1u16) // planes
+    buf.push_u16_le(32u16) // bpp
+    buf.push_u32_le(png_payload.len().to_u32()) // payload size
+    buf.push_u32_le(22u32) // payload offset
+    buf.push_bytes(png_payload.view_of())
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+/// Encodes an RGBA8 image into the requested output format.
+pub fn encode_image_bytes(
+    img: image.Image,
+    format: str,
+    quality: u32,
+    bg_hex: str,
+) -> (Vec<u8>, str) fails { CoreError } {
+    let fmt = ascii_lower(format.trim())
+    let clamped_q = if quality < 1u32 {
+        1u32
+    } else if quality > 100u32 {
+        100u32
+    } else {
+        quality
+    }
+
+    if fmt == "" || fmt == "png" {
+        let out = image.png_encode(img) catch {
+            e => fail image_error_to_core(e)
+        }
+        return (move out, "png")
+    }
+    if fmt == "jpeg" || fmt == "jpg" {
+        let bg = parse_hex_rgb(if bg_hex.trim().is_empty() { "#ffffff" } else { bg_hex })?
+        let flat = image.flatten_rgba(img, bg) catch {
+            e => fail image_error_to_core(e)
+        }
+        let out = image.jpeg_encode_420(flat, clamped_q) catch {
+            e => fail image_error_to_core(e)
+        }
+        return (move out, "jpeg")
+    }
+    if fmt == "webp" {
+        let out = image.webp_encode(img) catch {
+            e => fail image_error_to_core(e)
+        }
+        return (move out, "webp")
+    }
+    if fmt == "bmp" {
+        let out = image.bmp_encode(img) catch {
+            e => fail image_error_to_core(e)
+        }
+        return (move out, "bmp")
+    }
+    if fmt == "gif" {
+        let out = image.gif_encode(img) catch {
+            e => fail image_error_to_core(e)
+        }
+        return (move out, "gif")
+    }
+    if fmt == "qoi" {
+        let out = image.qoi_encode(img) catch {
+            e => fail image_error_to_core(e)
+        }
+        return (move out, "qoi")
+    }
+    if fmt == "ico" {
+        let out = encode_ico(img)?
+        return (move out, "ico")
+    }
+    fail CoreError.InvalidArgument { message: "unsupported output format: ${format}" }
+}
+
+/// Inspects encoded image header metadata without full raster decode.
+pub fn probe_image_bytes(bytes: [u8]) -> ImageInfo fails { CoreError } {
+    let hdr = image.inspect(bytes, image.Caps.default()) catch {
+        e => fail image_error_to_core(e)
+    }
+    ImageInfo {
+        format: format_name(hdr.format),
+        mime: hdr.format.mime(),
+        width: hdr.w,
+        height: hdr.h,
+        channels: hdr.channels,
+        has_alpha: hdr.has_alpha,
+        byte_size: bytes.len(),
+    }
+}
+
+/// Decodes, resizes/crops, and transcodes/compresses an image in pure Blood.
+pub fn compress_image_bytes(
+    bytes: [u8],
+    opts: CompressOptions,
+) -> (Vec<u8>, CompressResult) fails { CoreError } {
+    let t0 = std.perf.now_ns()
+    let src = image.decode(bytes, image.Caps.default()) catch {
+        e => fail image_error_to_core(e)
+    }
+    let orig_w = src.w
+    let orig_h = src.h
+
+    let plan = compute_resize_plan(orig_w, orig_h, opts.width, opts.height, opts.fit)?
+    let filter = parse_filter(opts.filter)
+
+    let scaled = if plan.scale_w != orig_w || plan.scale_h != orig_h {
+        image.resample(src, plan.scale_w, plan.scale_h, filter) catch {
+            e => fail image_error_to_core(e)
+        }
+    } else {
+        move src
+    }
+
+    let final_img = if plan.crop_x > 0u32 || plan.crop_y > 0u32 || plan.crop_w != scaled.w || plan.crop_h != scaled.h {
+        crop_rgba(scaled, plan.crop_x, plan.crop_y, plan.crop_w, plan.crop_h)?
+    } else {
+        move scaled
+    }
+
+    let out_w = final_img.w
+    let out_h = final_img.h
+    let (out_bytes, canon_fmt) = encode_image_bytes(final_img, opts.format, opts.quality, opts.bg_hex)?
+    let out_len = out_bytes.len()
+    let elapsed_ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0
+
+    let result = CompressResult {
+        orig_w,
+        orig_h,
+        out_w,
+        out_h,
+        orig_bytes: bytes.len(),
+        out_bytes: out_len,
+        format: canon_fmt,
+        elapsed_ms,
+    }
+    (move out_bytes, result)
+}

@@ -1,0 +1,196 @@
+/// Built-in ONNX model registry and local model directory scanner (compatible with Jevet).
+namespace jevet_core
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ModelSpec {
+    pub filename: str,
+    pub width: u32,
+    pub height: u32,
+    pub size_label: str,
+    pub license: str,
+    pub homepage: str,
+    pub md5: str,
+    pub feed_input: str,
+    pub norm_mode: str,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ModelStatus {
+    pub filename: str,
+    pub width: u32,
+    pub height: u32,
+    pub size_label: str,
+    pub license: str,
+    pub expected_md5: str,
+    pub norm_mode: str,
+    pub exists: bool,
+    pub downloaded: bool,
+    pub file_size: u64,
+    pub path: str,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ModelScanReport {
+    pub model_dir: str,
+    pub models: Vec<ModelStatus>,
+}
+
+/// Returns the built-in catalog of supported Jevet background-removal ONNX models.
+pub fn builtin_models() -> Vec<ModelSpec> {
+    [
+        ModelSpec {
+            filename: "u2net.onnx",
+            width: 320u32,
+            height: 320u32,
+            size_label: "176MB",
+            license: "MIT",
+            homepage: "https://github.com/danielgatis/rembg",
+            md5: "60024c5c889badc19c04ad937298a77b",
+            feed_input: "input.1",
+            norm_mode: "imagenet",
+        },
+        ModelSpec {
+            filename: "u2net_human_seg.onnx",
+            width: 320u32,
+            height: 320u32,
+            size_label: "176MB",
+            license: "MIT",
+            homepage: "https://github.com/danielgatis/rembg",
+            md5: "c09ddc2e0104f800e3e1bb4652583d1f",
+            feed_input: "input.1",
+            norm_mode: "imagenet",
+        },
+        ModelSpec {
+            filename: "silueta.onnx",
+            width: 320u32,
+            height: 320u32,
+            size_label: "44.2MB",
+            license: "MIT",
+            homepage: "https://github.com/danielgatis/rembg",
+            md5: "55e59e0d8062d2f5d013f4725ee84782",
+            feed_input: "input.1",
+            norm_mode: "imagenet",
+        },
+        ModelSpec {
+            filename: "isnet-general-use.onnx",
+            width: 1024u32,
+            height: 1024u32,
+            size_label: "176MB",
+            license: "MIT",
+            homepage: "https://github.com/danielgatis/rembg",
+            md5: "80bb0d6616a2085b2f264913e01fafa2",
+            feed_input: "input_image",
+            norm_mode: "imagenet",
+        },
+        ModelSpec {
+            filename: "rmbg-1.4.onnx",
+            width: 1024u32,
+            height: 1024u32,
+            size_label: "176MB",
+            license: "bria-rmbg-1.4",
+            homepage: "https://github.com/danielgatis/rembg",
+            md5: "8bb9b16ff49cda31e7784852873cfd0d",
+            feed_input: "input",
+            norm_mode: "rmbg",
+        },
+        ModelSpec {
+            filename: "bria-rmbg-2.0.onnx",
+            width: 1024u32,
+            height: 1024u32,
+            size_label: "1.03GB",
+            license: "bria-rmbg-2.0",
+            homepage: "https://github.com/danielgatis/rembg",
+            md5: "55913f5ac5540eb64a069204a8bee870",
+            feed_input: "input",
+            norm_mode: "imagenet",
+        },
+    ]
+}
+
+/// Extracts the lowercase filename portion from a POSIX or Windows path.
+pub fn basename_lower(path: str) -> str {
+    let norm = path.replace("\\", "/")
+    let parts = norm.split("/")
+    if parts.is_empty() {
+        return ""
+    }
+    ascii_lower(parts[parts.len() - 1u64])
+}
+
+/// Looks up a built-in model specification by filename or full path.
+pub fn find_model_spec(model_path_or_name: str) -> Option<ModelSpec> {
+    let base = basename_lower(model_path_or_name)
+    let models = builtin_models()
+    for m in models {
+        if m.filename == base {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+/// Resolves the preprocessing normalization mode ("imagenet" | "rmbg" | "unit") for a model path.
+pub fn resolve_norm_mode(model_path: str, requested_mode: str) -> str {
+    let req = ascii_lower(requested_mode.trim())
+    if req == "imagenet" || req == "rmbg" || req == "unit" {
+        return req
+    }
+    if find_model_spec(model_path) is .Some(spec) {
+        return spec.norm_mode
+    }
+    let base = basename_lower(model_path)
+    if base.contains("rmbg-1.4") || base.contains("rmbg1.4") {
+        return "rmbg"
+    }
+    "imagenet"
+}
+
+/// Scans `model_dir` for all built-in models and verifies integrity via MD5 (with `.md5` sidecar).
+pub fn scan_model_dir(model_dir: str) -> ModelScanReport needs { std.sys.Fs } {
+    let specs = builtin_models()
+    let statuses: Vec<ModelStatus> = Vec.with_capacity(specs.len())
+    for spec in specs {
+        let full_path = std.path.join(model_dir, spec.filename)
+        let exists = std.sys.Fs.exists(full_path) ?? false
+        let file_size: u64 = 0u64
+        let downloaded: bool = false
+        if exists {
+            let bytes_res = try std.sys.Fs.read(full_path)
+            if bytes_res is .Ok(raw) {
+                file_size = raw.len()
+                let sidecar = "${full_path}.md5"
+                let cached_ok: bool = if read_sidecar_md5(sidecar) is .Some(cached) {
+                    cached == spec.md5
+                } else {
+                    false
+                }
+                if cached_ok {
+                    downloaded = true
+                } else {
+                    let actual = md5_hex(raw.view_of())
+                    downloaded = actual == spec.md5
+                    if downloaded {
+                        let _wrote = write_sidecar_md5(sidecar, actual)
+                    }
+                }
+            }
+        }
+        statuses.push(ModelStatus {
+            filename: spec.filename.clone(),
+            width: spec.width,
+            height: spec.height,
+            size_label: spec.size_label.clone(),
+            license: spec.license.clone(),
+            expected_md5: spec.md5.clone(),
+            norm_mode: spec.norm_mode.clone(),
+            exists,
+            downloaded,
+            file_size,
+            path: full_path,
+        })
+    }
+    ModelScanReport {
+        model_dir: model_dir.clone(),
+        models: move statuses,
+    }
+}

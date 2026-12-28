@@ -1,0 +1,22 @@
+{
+  "name": "Jevet",
+  "id": "com.helsonlin.jevet",
+  "version": "0.2.0",
+  "build": 1,
+  "theme": "theme.json",
+  "capabilities": {
+    "windows": true,
+    "picker": true,
+    "clipboard": true,
+    "homeDir": true,
+    "fs": {
+      "read": ["${homeDir}"],
+      "write": ["${homeDir}"]
+    }
+  },
+  "dependencies": {
+    "jevet-native": {
+      "path": "ext/jevet-native"
+    }
+  }
+}

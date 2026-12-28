@@ -1,0 +1,333 @@
+/// Flat C11 ABI exports (`cdylib`) for NSH (Rust `nshm`), NSGo (`purego`/`cgo`), Swift, Tauri, and C callers.
+namespace jevet_core
+
+priv fn set_err(msg: str) needs { OrtFfi } {
+    let bytes = std.bytes.of_str(msg)
+    OrtFfi.jort_set_last_error(bytes.view_of())
+}
+
+priv fn clear_err() needs { OrtFfi } {
+    let empty: Vec<u8> = []
+    OrtFfi.jort_set_last_error(empty.view_of())
+}
+
+priv fn write_str_to_buf(s: str, mut out_buf: [u8]) -> i64 needs { OrtFfi } {
+    let bytes = std.bytes.of_str(s)
+    if out_buf.len() < bytes.len() {
+        set_err("output buffer too small: need ${bytes.len()} bytes, got ${out_buf.len()}")
+        return ERR_BUFFER_TOO_SMALL.to_i64()
+    }
+    for i in 0u64..bytes.len() {
+        out_buf[i] = bytes[i]
+    }
+    bytes.len().to_i64()
+}
+
+/// Copies the `jevet_core` semantic version string (UTF-8) into `out_buf`.
+/// Returns bytes written, or negative error code on failure.
+@export("jevet_version")
+pub fn jevet_version(mut out_buf: [u8]) -> i64 {
+    provide { OrtFfi } {
+        clear_err()
+        write_str_to_buf(CORE_VERSION, mut out_buf)
+    }
+}
+
+/// Copies the calling thread's last error message (UTF-8) into `out_buf`.
+/// If `out_buf` has length 0, returns the required byte length without copying.
+@export("jevet_last_error")
+pub fn jevet_last_error(mut out_buf: [u8]) -> i64 {
+    provide { OrtFfi } {
+        OrtFfi.jort_get_last_error(mut out_buf)
+    }
+}
+
+/// Dynamically loads `libonnxruntime.{so,dylib,dll}` via `dlopen` / `LoadLibraryA`.
+/// Returns 0 on success, negative error code on failure.
+@export("jevet_ort_init")
+pub fn jevet_ort_init(lib_path_utf8: [u8]) -> i32 {
+    provide { OrtFfi } {
+        clear_err()
+        let lib_path = std.text.from_utf8_slice(lib_path_utf8) catch {
+            std.Malformed { .. } => {
+                set_err("lib_path is not valid UTF-8")
+                return ERR_INVALID_UTF8
+            }
+        }
+        let res = try init_ort(lib_path)
+        match res {
+            .Ok(_) => 0i32
+            .Err(e) => {
+                // Keep underlying dlopen/ORT message if already set, else format Blood error
+                let probe: Vec<u8> = []
+                if OrtFfi.jort_get_last_error(mut probe.items.slice_mut(0u64, 0u64)) == 0i64 {
+                    set_err(error_message(e))
+                }
+                error_code(e)
+            }
+        }
+    }
+}
+
+/// Loads and caches an ONNX model session (LRU cache up to 3 sessions).
+/// Returns 0 on success, negative error code on failure.
+@export("jevet_ort_session_warmup")
+pub fn jevet_ort_session_warmup(model_path_utf8: [u8], threads: i32, use_gpu: i32) -> i32 {
+    provide { OrtFfi } {
+        clear_err()
+        let model_path = std.text.from_utf8_slice(model_path_utf8) catch {
+            std.Malformed { .. } => {
+                set_err("model_path is not valid UTF-8")
+                return ERR_INVALID_UTF8
+            }
+        }
+        let res = try warmup_session(model_path, threads, use_gpu != 0i32)
+        match res {
+            .Ok(_) => 0i32
+            .Err(e) => {
+                let probe: Vec<u8> = []
+                if OrtFfi.jort_get_last_error(mut probe.items.slice_mut(0u64, 0u64)) == 0i64 {
+                    set_err(error_message(e))
+                }
+                error_code(e)
+            }
+        }
+    }
+}
+
+/// Releases all cached ONNX sessions. Always returns 0.
+@export("jevet_ort_clear_cache")
+pub fn jevet_ort_clear_cache() -> i32 {
+    provide { OrtFfi } {
+        clear_err()
+        OrtFfi.jort_clear_cache()
+    }
+}
+
+/// Returns the number of currently cached ONNX sessions (0..3).
+@export("jevet_ort_cached_sessions")
+pub fn jevet_ort_cached_sessions() -> i32 {
+    provide { OrtFfi } {
+        OrtFfi.jort_cached_count()
+    }
+}
+
+/// Probes an image file on disk and writes JSON (`ImageInfo`) into `json_out`.
+/// Returns bytes written on success, or negative error code on failure.
+@export("jevet_probe_image_file")
+pub fn jevet_probe_image_file(in_path_utf8: [u8], mut json_out: [u8]) -> i64 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let in_path = std.text.from_utf8_slice(in_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("in_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let raw = std.sys.Fs.read(in_path) catch {
+                std.sys.IoError { .. } => {
+                    set_err("failed to read image file: ${in_path}")
+                    return ERR_IO.to_i64()
+                }
+            }
+            let info_res = try probe_image_bytes(raw.view_of())
+            match info_res {
+                .Ok(info) => write_str_to_buf(std.json.encode(info), mut json_out)
+                .Err(e) => {
+                    set_err(error_message(e))
+                    error_code(e).to_i64()
+                }
+            }
+        }
+    }
+}
+
+/// Resizes / transcodes / compresses an image file according to `options_json_utf8` (`CompressOptions`,
+/// may be empty `{}` for defaults) and writes JSON (`CompressResult`) into `result_json_out`.
+@export("jevet_compress_file")
+pub fn jevet_compress_file(
+    in_path_utf8: [u8],
+    out_path_utf8: [u8],
+    options_json_utf8: [u8],
+    mut result_json_out: [u8],
+) -> i64 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let in_path = std.text.from_utf8_slice(in_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("in_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let out_path = std.text.from_utf8_slice(out_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("out_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts_str = std.text.from_utf8_slice(options_json_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("options_json is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts = if opts_str.trim().is_empty() {
+                CompressOptions {}
+            } else {
+                std.json.decode<CompressOptions>(opts_str) catch {
+                    std.json.Bad { .. } => {
+                        set_err("invalid CompressOptions JSON")
+                        return ERR_INVALID_JSON.to_i64()
+                    }
+                }
+            }
+
+            let raw = std.sys.Fs.read(in_path) catch {
+                std.sys.IoError { .. } => {
+                    set_err("failed to read input file: ${in_path}")
+                    return ERR_IO.to_i64()
+                }
+            }
+            let res = try compress_image_bytes(raw.view_of(), opts)
+            let (out_bytes, stats) = match res {
+                .Ok(v) => move v
+                .Err(e) => {
+                    set_err(error_message(e))
+                    return error_code(e).to_i64()
+                }
+            }
+            let wr = try std.sys.Fs.write(out_path, out_bytes)
+            if wr is .Err(_) {
+                set_err("failed to write output file: ${out_path}")
+                return ERR_IO.to_i64()
+            }
+            write_str_to_buf(std.json.encode(stats), mut result_json_out)
+        }
+    }
+}
+
+/// Removes image background using the specified ONNX model and `options_json_utf8` (`RemoveBgOptions`,
+/// may be empty `{}` for defaults), writing JSON (`RemoveBgResult`) into `result_json_out`.
+@export("jevet_remove_bg_file")
+pub fn jevet_remove_bg_file(
+    model_path_utf8: [u8],
+    in_path_utf8: [u8],
+    out_path_utf8: [u8],
+    options_json_utf8: [u8],
+    mut result_json_out: [u8],
+) -> i64 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let model_path = std.text.from_utf8_slice(model_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("model_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let in_path = std.text.from_utf8_slice(in_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("in_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let out_path = std.text.from_utf8_slice(out_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("out_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts_str = std.text.from_utf8_slice(options_json_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("options_json is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let opts = if opts_str.trim().is_empty() {
+                RemoveBgOptions {}
+            } else {
+                std.json.decode<RemoveBgOptions>(opts_str) catch {
+                    std.json.Bad { .. } => {
+                        set_err("invalid RemoveBgOptions JSON")
+                        return ERR_INVALID_JSON.to_i64()
+                    }
+                }
+            }
+
+            let raw = std.sys.Fs.read(in_path) catch {
+                std.sys.IoError { .. } => {
+                    set_err("failed to read input file: ${in_path}")
+                    return ERR_IO.to_i64()
+                }
+            }
+            let res = try remove_bg_bytes(model_path, raw.view_of(), opts)
+            let (out_bytes, stats) = match res {
+                .Ok(v) => move v
+                .Err(e) => {
+                    let probe: Vec<u8> = []
+                    if OrtFfi.jort_get_last_error(mut probe.items.slice_mut(0u64, 0u64)) == 0i64 {
+                        set_err(error_message(e))
+                    }
+                    return error_code(e).to_i64()
+                }
+            }
+            let wr = try std.sys.Fs.write(out_path, out_bytes)
+            if wr is .Err(_) {
+                set_err("failed to write output file: ${out_path}")
+                return ERR_IO.to_i64()
+            }
+            write_str_to_buf(std.json.encode(stats), mut result_json_out)
+        }
+    }
+}
+
+/// Scans `model_dir_utf8` for all built-in Jevet ONNX models and writes JSON (`ModelScanReport`) to `json_out`.
+@export("jevet_models_scan")
+pub fn jevet_models_scan(model_dir_utf8: [u8], mut json_out: [u8]) -> i64 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let model_dir = std.text.from_utf8_slice(model_dir_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("model_dir is not valid UTF-8")
+                    return ERR_INVALID_UTF8.to_i64()
+                }
+            }
+            let report = scan_model_dir(model_dir)
+            write_str_to_buf(std.json.encode(report), mut json_out)
+        }
+    }
+}
+
+/// Verifies a file's MD5 checksum against `expected_md5_utf8`.
+/// Returns 1 if matched, 0 if missing/mismatched, or negative error code on failure.
+@export("jevet_verify_md5")
+pub fn jevet_verify_md5(file_path_utf8: [u8], expected_md5_utf8: [u8]) -> i32 {
+    provide { std.sys.Host } {
+        provide { OrtFfi } {
+            clear_err()
+            let file_path = std.text.from_utf8_slice(file_path_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("file_path is not valid UTF-8")
+                    return ERR_INVALID_UTF8
+                }
+            }
+            let expected = std.text.from_utf8_slice(expected_md5_utf8) catch {
+                std.Malformed { .. } => {
+                    set_err("expected_md5 is not valid UTF-8")
+                    return ERR_INVALID_UTF8
+                }
+            }
+            let res = try verify_file_md5(file_path, expected)
+            match res {
+                .Ok(matched) => if matched { 1i32 } else { 0i32 }
+                .Err(e) => {
+                    set_err(error_message(e))
+                    error_code(e)
+                }
+            }
+        }
+    }
+}

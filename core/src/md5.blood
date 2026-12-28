@@ -1,0 +1,212 @@
+/// Pure-Blood RFC 1321 MD5 implementation for model file integrity verification.
+namespace jevet_core
+
+priv fn rotl32(x: u32, s: u32) -> u32 {
+    (x << s) | (x >> (32u32 - s))
+}
+
+@overflow(wrap)
+priv fn md5_compress(
+    a0: u32,
+    b0: u32,
+    c0: u32,
+    d0: u32,
+    block: [u8],
+    offset: u64,
+    k_table: [u32],
+    s_table: [u32],
+) -> (u32, u32, u32, u32) {
+    let m: Vec<u32> = Vec.with_capacity(16u64)
+    for i in 0u64..16u64 {
+        let p = offset + i * 4u64
+        let w = block[p].to_u32()
+            | (block[p + 1u64].to_u32() << 8u32)
+            | (block[p + 2u64].to_u32() << 16u32)
+            | (block[p + 3u64].to_u32() << 24u32)
+        m.push(w)
+    }
+
+    let a = a0
+    let b = b0
+    let c = c0
+    let d = d0
+
+    for i in 0u64..64u64 {
+        let f: u32 = 0u32
+        let g: u64 = 0u64
+        if i < 16u64 {
+            f = (b & c) | ((b ^ 0xFFFFFFFFu32) & d)
+            g = i
+        } else if i < 32u64 {
+            f = (d & b) | ((d ^ 0xFFFFFFFFu32) & c)
+            g = (5u64 * i + 1u64) % 16u64
+        } else if i < 48u64 {
+            f = b ^ c ^ d
+            g = (3u64 * i + 5u64) % 16u64
+        } else {
+            f = c ^ (b | (d ^ 0xFFFFFFFFu32))
+            g = (7u64 * i) % 16u64
+        }
+        let temp = d
+        d = c
+        c = b
+        let sum = a + f + k_table[i] + m[g]
+        b = b + rotl32(sum, s_table[i])
+        a = temp
+    }
+
+    (a0 + a, b0 + b, c0 + c, d0 + d)
+}
+
+priv fn push_u32_le_hex(mut out: std.bytes.Bytes, v: u32) {
+    let hex = "0123456789abcdef"
+    for shift_idx in 0u32..4u32 {
+        let byte = ((v >> (shift_idx * 8u32)) & 0xFFu32).to_u64()
+        let hi = (byte >> 4u64) & 0x0Fu64
+        let lo = byte & 0x0Fu64
+        out.push_byte(hex.byte(hi))
+        out.push_byte(hex.byte(lo))
+    }
+}
+
+/// Computes lowercase 32-char hexadecimal MD5 digest of `data`.
+pub fn md5_hex(data: [u8]) -> str {
+    let s_table: Vec<u32> = [
+        7u32, 12u32, 17u32, 22u32, 7u32, 12u32, 17u32, 22u32, 7u32, 12u32, 17u32, 22u32, 7u32, 12u32, 17u32, 22u32,
+        5u32, 9u32, 14u32, 20u32, 5u32, 9u32, 14u32, 20u32, 5u32, 9u32, 14u32, 20u32, 5u32, 9u32, 14u32, 20u32,
+        4u32, 11u32, 16u32, 23u32, 4u32, 11u32, 16u32, 23u32, 4u32, 11u32, 16u32, 23u32, 4u32, 11u32, 16u32, 23u32,
+        6u32, 10u32, 15u32, 21u32, 6u32, 10u32, 15u32, 21u32, 6u32, 10u32, 15u32, 21u32, 6u32, 10u32, 15u32, 21u32,
+    ]
+    let k_table: Vec<u32> = [
+        0xd76aa478u32, 0xe8c7b756u32, 0x242070dbu32, 0xc1bdceeeu32,
+        0xf57c0fafu32, 0x4787c62au32, 0xa8304613u32, 0xfd469501u32,
+        0x698098d8u32, 0x8b44f7afu32, 0xffff5bb1u32, 0x895cd7beu32,
+        0x6b901122u32, 0xfd987193u32, 0xa679438eu32, 0x49b40821u32,
+        0xf61e2562u32, 0xc040b340u32, 0x265e5a51u32, 0xe9b6c7aau32,
+        0xd62f105du32, 0x02441453u32, 0xd8a1e681u32, 0xe7d3fbc8u32,
+        0x21e1cde6u32, 0xc33707d6u32, 0xf4d50d87u32, 0x455a14edu32,
+        0xa9e3e905u32, 0xfcefa3f8u32, 0x676f02d9u32, 0x8d2a4c8au32,
+        0xfffa3942u32, 0x8771f681u32, 0x6d9d6122u32, 0xfde5380cu32,
+        0xa4beea44u32, 0x4bdecfa9u32, 0xf6bb4b60u32, 0xbebfbc70u32,
+        0x289b7ec6u32, 0xeaa127fau32, 0xd4ef3085u32, 0x04881d05u32,
+        0xd9d4d039u32, 0xe6db99e5u32, 0x1fa27cf8u32, 0xc4ac5665u32,
+        0xf4292244u32, 0x432aff97u32, 0xab9423a7u32, 0xfc93a039u32,
+        0x655b59c3u32, 0x8f0ccc92u32, 0xffeff47du32, 0x85845dd1u32,
+        0x6fa87e4fu32, 0xfe2ce6e0u32, 0xa3014314u32, 0x4e0811a1u32,
+        0xf7537e82u32, 0xbd3af235u32, 0x2ad7d2bbu32, 0xeb86d391u32,
+    ]
+
+    let a: u32 = 0x67452301u32
+    let b: u32 = 0xefcdab89u32
+    let c: u32 = 0x98badcfeu32
+    let d: u32 = 0x10325476u32
+
+    let full_blocks = data.len() / 64u64
+    for bi in 0u64..full_blocks {
+        let (na, nb, nc, nd) = md5_compress(
+            a,
+            b,
+            c,
+            d,
+            data,
+            bi * 64u64,
+            k_table.view_of(),
+            s_table.view_of(),
+        )
+        a = na
+        b = nb
+        c = nc
+        d = nd
+    }
+
+    // Pad remainder (0..63 bytes) + 0x80 + zeros + 64-bit little-endian bit length
+    let rem_start = full_blocks * 64u64
+    let rem_len = data.len() - rem_start
+    let pad_blocks: u64 = if rem_len + 9u64 <= 64u64 { 64u64 } else { 128u64 }
+    let tail: Vec<u8> = Vec.filled(pad_blocks, 0u8)
+    for i in 0u64..rem_len {
+        tail[i] = data[rem_start + i]
+    }
+    tail[rem_len] = 0x80u8
+    let bit_len = data.len() * 8u64
+    for i in 0u64..8u64 {
+        tail[pad_blocks - 8u64 + i] = ((bit_len >> (i * 8u64)) & 0xFFu64).to_u8()
+    }
+
+    let tail_blocks = pad_blocks / 64u64
+    for bi in 0u64..tail_blocks {
+        let (na, nb, nc, nd) = md5_compress(
+            a,
+            b,
+            c,
+            d,
+            tail.view_of(),
+            bi * 64u64,
+            k_table.view_of(),
+            s_table.view_of(),
+        )
+        a = na
+        b = nb
+        c = nc
+        d = nd
+    }
+
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    push_u32_le_hex(mut out, a)
+    push_u32_le_hex(mut out, b)
+    push_u32_le_hex(mut out, c)
+    push_u32_le_hex(mut out, d)
+    out.to_str() ?? "00000000000000000000000000000000"
+}
+
+/// Computes MD5 digest of a file on disk.
+pub fn md5_file(file_path: str) -> str needs { std.sys.Fs } fails { CoreError } {
+    let bytes = std.sys.Fs.read(file_path) catch {
+        std.sys.IoError { .. } => fail CoreError.Io { message: "failed to read file: ${file_path}" }
+    }
+    md5_hex(bytes.view_of())
+}
+
+/// Reads an optional sidecar `.md5` text file if present and valid UTF-8.
+pub fn read_sidecar_md5(sidecar_path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(sidecar_path) ?? false) {
+        return .None
+    }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(sidecar_path)
+    match text_opt {
+        .Some(text) => .Some(ascii_lower(text.trim()))
+        .None => .None
+    }
+}
+
+/// Best-effort writes a sidecar `.md5` file; returns whether the write succeeded.
+pub fn write_sidecar_md5(sidecar_path: str, digest: str) -> bool needs { std.sys.Fs } {
+    let res = try std.sys.write_text(sidecar_path, digest)
+    match res {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+}
+
+/// Verifies a file's MD5 against `expected_md5` (case-insensitive) with optional `.md5` sidecar cache.
+pub fn verify_file_md5(file_path: str, expected_md5: str) -> bool needs { std.sys.Fs } fails { CoreError } {
+    let want = ascii_lower(expected_md5.trim())
+    if want.is_empty() {
+        fail CoreError.InvalidArgument { message: "expected_md5 must not be empty" }
+    }
+    if !(std.sys.Fs.exists(file_path) ?? false) {
+        return false
+    }
+    let sidecar = "${file_path}.md5"
+    if read_sidecar_md5(sidecar) is .Some(cached) {
+        if cached == want {
+            return true
+        }
+    }
+    let actual = md5_file(file_path)?
+    let matched = actual == want
+    if matched {
+        let _wrote = write_sidecar_md5(sidecar, actual)
+    }
+    matched
+}

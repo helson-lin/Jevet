@@ -1,0 +1,154 @@
+/// Unit tests for pure-Blood image probing, resizing, cropping, transcoding, and ICO encoding.
+namespace jevet_core
+
+priv fn make_test_rgba(w: u32, h: u32) -> image.Image {
+    let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let r = ((x * 255u32) / if w > 1u32 { w - 1u32 } else { 1u32 }).to_u8()
+            let g = ((y * 255u32) / if h > 1u32 { h - 1u32 } else { 1u32 }).to_u8()
+            let b: u8 = 128u8
+            // Top-left quadrant is transparent, rest opaque
+            let a: u8 = if x < w / 2u32 && y < h / 2u32 { 0u8 } else { 255u8 }
+            px.push(r)
+            px.push(g)
+            px.push(b)
+            px.push(a)
+        }
+    }
+    image.Image { w, h, pixels: move px }
+}
+
+test "parse_hex_rgb parses valid colors and rejects invalid ones" {
+    assert parse_hex_rgb("#ffffff")? == 0x00FFFFFFu32
+    assert parse_hex_rgb("00FF80")? == 0x0000FF80u32
+    assert parse_hex_rgb("  #123456 ")? == 0x00123456u32
+    assert (try parse_hex_rgb("#fff")).is_err()
+    assert (try parse_hex_rgb("#zzzzzz")).is_err()
+}
+
+test "compute_resize_plan handles contain, cover, fill, inside, and single-axis" {
+    // 200x100 -> contain 100x100 => 100x50
+    let p_contain = compute_resize_plan(200u32, 100u32, 100u32, 100u32, "contain")?
+    assert p_contain.scale_w == 100u32 && p_contain.scale_h == 50u32
+    assert p_contain.crop_w == 100u32 && p_contain.crop_h == 50u32
+
+    // 200x100 -> cover 100x100 => scale 200x100, center-crop 100x100 at x=50
+    let p_cover = compute_resize_plan(200u32, 100u32, 100u32, 100u32, "cover")?
+    assert p_cover.scale_w == 200u32 && p_cover.scale_h == 100u32
+    assert p_cover.crop_x == 50u32 && p_cover.crop_y == 0u32
+    assert p_cover.crop_w == 100u32 && p_cover.crop_h == 100u32
+
+    // 200x100 -> fill 80x80 => 80x80
+    let p_fill = compute_resize_plan(200u32, 100u32, 80u32, 80u32, "fill")?
+    assert p_fill.scale_w == 80u32 && p_fill.scale_h == 80u32
+
+    // 50x25 -> inside 100x100 => does not upscale
+    let p_inside = compute_resize_plan(50u32, 25u32, 100u32, 100u32, "inside")?
+    assert p_inside.scale_w == 50u32 && p_inside.scale_h == 25u32
+
+    // Width-only preserves 2:1 aspect ratio
+    let p_w = compute_resize_plan(200u32, 100u32, 60u32, 0u32, "contain")?
+    assert p_w.scale_w == 60u32 && p_w.scale_h == 30u32
+
+    // Height-only preserves 2:1 aspect ratio
+    let p_h = compute_resize_plan(200u32, 100u32, 0u32, 40u32, "contain")?
+    assert p_h.scale_w == 80u32 && p_h.scale_h == 40u32
+
+    // Zero source dim fails
+    assert (try compute_resize_plan(0u32, 100u32, 50u32, 50u32, "contain")).is_err()
+}
+
+test "crop_rgba extracts exact sub-rectangle and rejects out-of-bounds" {
+    let img = make_test_rgba(16u32, 12u32)
+    let sub = crop_rgba(img, 4u32, 2u32, 8u32, 6u32)?
+    assert sub.w == 8u32 && sub.h == 6u32
+    assert sub.pixels.len() == 8u64 * 6u64 * 4u64
+    // Pixel (0, 0) in sub corresponds to (4, 2) in src
+    let src_idx = (2u64 * 16u64 + 4u64) * 4u64
+    assert sub.pixels[0] == img.pixels[src_idx]
+    assert sub.pixels[1] == img.pixels[src_idx + 1u64]
+    assert sub.pixels[2] == img.pixels[src_idx + 2u64]
+    assert sub.pixels[3] == img.pixels[src_idx + 3u64]
+
+    assert (try crop_rgba(img, 10u32, 0u32, 8u32, 4u32)).is_err()
+}
+
+test "probe_image_bytes and compress_image_bytes support PNG, JPEG, WebP, BMP, QOI, and ICO" {
+    let src = make_test_rgba(64u32, 32u32)
+    let png_bytes = image.png_encode(src)?
+
+    // Probe PNG
+    let info = probe_image_bytes(png_bytes.view_of())?
+    assert info.format == "png"
+    assert info.width == 64u32 && info.height == 32u32
+    assert info.has_alpha
+
+    // Transcode PNG -> JPEG with green background flattening + contain resize
+    let (jpg_bytes, jpg_res) = compress_image_bytes(
+        png_bytes.view_of(),
+        CompressOptions {
+            width: 32u32,
+            height: 32u32,
+            fit: "contain",
+            format: "jpeg",
+            quality: 90u32,
+            bg_hex: "#00ff00",
+        },
+    )?
+    assert jpg_res.format == "jpeg"
+    assert jpg_res.out_w == 32u32 && jpg_res.out_h == 16u32
+    let jpg_info = probe_image_bytes(jpg_bytes.view_of())?
+    assert jpg_info.format == "jpeg" && !jpg_info.has_alpha
+    let jpg_decoded = image.decode(jpg_bytes.view_of(), image.Caps.default())?
+    // Top-left pixel was transparent -> flattened onto #00ff00 green
+    assert jpg_decoded.pixels[1] > 200u8
+    assert jpg_decoded.pixels[0] < 40u8
+
+    // Transcode PNG -> WebP lossless with cover crop
+    let (webp_bytes, webp_res) = compress_image_bytes(
+        png_bytes.view_of(),
+        CompressOptions {
+            width: 24u32,
+            height: 24u32,
+            fit: "cover",
+            format: "webp",
+        },
+    )?
+    assert webp_res.format == "webp"
+    assert webp_res.out_w == 24u32 && webp_res.out_h == 24u32
+    let webp_info = probe_image_bytes(webp_bytes.view_of())?
+    assert webp_info.format == "webp" && webp_info.width == 24u32 && webp_info.height == 24u32
+
+    // Transcode PNG -> BMP and QOI
+    let (bmp_bytes, bmp_res) = compress_image_bytes(png_bytes.view_of(), CompressOptions { format: "bmp" })?
+    assert bmp_res.format == "bmp" && probe_image_bytes(bmp_bytes.view_of())?.format == "bmp"
+
+    let (qoi_bytes, qoi_res) = compress_image_bytes(png_bytes.view_of(), CompressOptions { format: "qoi" })?
+    assert qoi_res.format == "qoi" && probe_image_bytes(qoi_bytes.view_of())?.format == "qoi"
+
+    // Transcode PNG -> ICO (verify ICONDIR + PNG magic bytes at offset 22)
+    let (ico_bytes, ico_res) = compress_image_bytes(png_bytes.view_of(), CompressOptions { format: "ico" })?
+    assert ico_res.format == "ico"
+    assert ico_bytes.len() > 30u64
+    assert ico_bytes[0] == 0u8 && ico_bytes[1] == 0u8
+    assert ico_bytes[2] == 1u8 && ico_bytes[3] == 0u8
+    assert ico_bytes[4] == 1u8 && ico_bytes[5] == 0u8
+    assert ico_bytes[6] == 64u8 && ico_bytes[7] == 32u8
+    assert ico_bytes[22] == 0x89u8 && ico_bytes[23] == 0x50u8 && ico_bytes[24] == 0x4Eu8 && ico_bytes[25] == 0x47u8
+
+    // Oversized ICO (>256px) auto-scales down cleanly within 256x256
+    let big = make_test_rgba(320u32, 160u32)
+    let big_ico = encode_ico(big)?
+    assert big_ico[6] == 0u8 // 256 is encoded as 0 in ICO spec
+    assert big_ico[7] == 128u8
+}
+
+test "probe and compress reject corrupt input and unknown formats" {
+    let garbage = std.bytes.of_str("not an image at all")
+    assert (try probe_image_bytes(garbage.view_of())).is_err()
+    assert (try compress_image_bytes(garbage.view_of(), CompressOptions {})).is_err()
+
+    let valid_png = image.png_encode(make_test_rgba(4u32, 4u32))?
+    assert (try compress_image_bytes(valid_png.view_of(), CompressOptions { format: "heic_unknown" })).is_err()
+}

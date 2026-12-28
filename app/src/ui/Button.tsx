@@ -1,0 +1,77 @@
+import { Text } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Icon, type IconName, type IconTone } from "./Icon";
+import { motion } from "./motion";
+
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
+export type ButtonSize = "sm" | "md";
+
+function variantClasses(variant: ButtonVariant): string {
+  switch (variant) {
+    case "primary":
+      return "bg-primary hover:bg-primary/90 active:bg-primary/85 border border-primary";
+    case "destructive":
+      return "bg-destructive hover:bg-destructive/90 active:bg-destructive/85 border border-destructive";
+    case "ghost":
+      return "bg-transparent hover:bg-muted active:bg-muted/80 border border-transparent";
+    default:
+      return "bg-secondary hover:bg-secondary/80 active:bg-secondary/70 border border-border";
+  }
+}
+
+function labelClasses(variant: ButtonVariant): string {
+  switch (variant) {
+    case "primary":
+      return "text-primary-foreground";
+    case "destructive":
+      return "text-destructive-foreground";
+    case "ghost":
+      return "text-foreground";
+    default:
+      return "text-secondary-foreground";
+  }
+}
+
+function iconTone(variant: ButtonVariant): IconTone {
+  switch (variant) {
+    case "primary":
+    case "destructive":
+      return "primary-foreground";
+    default:
+      return "foreground";
+  }
+}
+
+export function Button(props: {
+  label: string;
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  icon?: IconName;
+  disabled?: boolean;
+  busy?: boolean;
+  testID?: string;
+  class?: string;
+  onPress?: () => void;
+}) {
+  const variant = () => props.variant ?? "secondary";
+  const sizeClass = () =>
+    (props.size ?? "md") === "sm" ? "h-7 px-2.5 gap-1.5" : "h-8 px-3.5 gap-2";
+
+  return (
+    <BaseButton
+      disabled={props.disabled || props.busy}
+      busy={props.busy}
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      class={`flex-row items-center justify-center rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${motion.controlPress} ${sizeClass()} ${variantClasses(variant())} ${props.class ?? ""}`}
+    >
+      <If when={props.icon}>
+        {(name) => <Icon name={name()} size={14} tone={iconTone(variant())} />}
+      </If>
+      <Text class={`text-sm font-medium whitespace-nowrap ${labelClasses(variant())}`}>
+        {props.busy ? `${props.label}…` : props.label}
+      </Text>
+    </BaseButton>
+  );
+}

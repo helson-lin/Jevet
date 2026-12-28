@@ -1,0 +1,109 @@
+/// Core error definitions and C shim FFI bindings for `jevet_core`.
+namespace jevet_core
+
+pub const CORE_VERSION: str = "0.1.0"
+
+// Stable C-ABI negative error codes returned by exported `jevet_*` functions.
+pub const ERR_INVALID_UTF8: i32 = -1
+pub const ERR_INVALID_JSON: i32 = -2
+pub const ERR_INVALID_ARGUMENT: i32 = -3
+pub const ERR_IO: i32 = -4
+pub const ERR_IMAGE: i32 = -5
+pub const ERR_BUFFER_TOO_SMALL: i32 = -6
+pub const ERR_ORT_NOT_INIT: i32 = -10
+pub const ERR_ORT_LOAD: i32 = -11
+pub const ERR_ORT_SESSION: i32 = -12
+pub const ERR_ORT_INFERENCE: i32 = -13
+
+extern service OrtFfi {
+    fn jort_set_last_error(msg: [u8]) = "jort_set_last_error"
+    fn jort_get_last_error(mut out_buf: [u8]) -> i64 = "jort_get_last_error"
+    fn jort_init(lib_path: std.ffi.CStr) -> i32 = "jort_init"
+    fn jort_is_initialized() -> i32 = "jort_is_initialized"
+    fn jort_session_warmup(
+        model_path: std.ffi.CStr,
+        threads: i32,
+        use_gpu: i32,
+        mut out_meta: [i32],
+    ) -> i32 = "jort_session_warmup"
+    fn jort_clear_cache() -> i32 = "jort_clear_cache"
+    fn jort_cached_count() -> i32 = "jort_cached_count"
+    fn jort_run_image(
+        model_path: std.ffi.CStr,
+        threads: i32,
+        use_gpu: i32,
+        input_data: [f32],
+        height: i64,
+        width: i64,
+        is_nhwc: i32,
+        mut out_mask: [f32],
+        mut out_info: [i32],
+    ) -> i64 = "jort_run_image"
+}
+
+@derive(std.Eq, std.Show)
+pub enum CoreError {
+    InvalidArgument { message: str }
+    Io { message: str }
+    Image { message: str }
+    OrtNotInitialized
+    OrtLoad { code: i32 }
+    OrtSession { message: str }
+    OrtInference { code: i64 }
+}
+
+pub fn error_code(e: CoreError) -> i32 {
+    match e {
+        .InvalidArgument { .. } => ERR_INVALID_ARGUMENT
+        .Io { .. } => ERR_IO
+        .Image { .. } => ERR_IMAGE
+        .OrtNotInitialized => ERR_ORT_NOT_INIT
+        .OrtLoad { .. } => ERR_ORT_LOAD
+        .OrtSession { .. } => ERR_ORT_SESSION
+        .OrtInference { .. } => ERR_ORT_INFERENCE
+    }
+}
+
+pub fn error_message(e: CoreError) -> str {
+    match e {
+        .InvalidArgument { message } => "invalid argument: ${message}"
+        .Io { message } => "io error: ${message}"
+        .Image { message } => "image error: ${message}"
+        .OrtNotInitialized => "ONNX Runtime is not initialized; call jevet_ort_init first"
+        .OrtLoad { code } => "failed to load ONNX Runtime library (code=${code})"
+        .OrtSession { message } => "failed to create ONNX session: ${message}"
+        .OrtInference { code } => "ONNX inference failed (code=${code})"
+    }
+}
+
+pub fn image_error_to_core(e: image.Error) -> CoreError {
+    match e {
+        .Malformed => CoreError.Image { message: "malformed image data" }
+        .Unsupported => CoreError.Image { message: "unsupported image format" }
+        .PixelLimit { w, h } => CoreError.Image { message: "image ${w}x${h} exceeds pixel limit" }
+    }
+}
+
+pub fn ep_name(ep_code: i32) -> str {
+    match ep_code {
+        1i32 => "coreml"
+        2i32 => "cuda"
+        3i32 => "directml"
+        _ => "cpu"
+    }
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => s.clone()
+    }
+}

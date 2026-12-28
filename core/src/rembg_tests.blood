@@ -1,0 +1,105 @@
+/// Unit tests for ONNX background-removal preprocessing, mask normalization, compositing, and JSON options.
+namespace jevet_core
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    let d = a - b
+    let ad = if d < 0.0f32 { -d } else { d }
+    ad <= eps
+}
+
+test "preprocess_pixels computes exact NCHW imagenet, rmbg, and NHWC unit tensors" {
+    // 2x1 RGBA pixels: pixel0=(255, 0, 128, 255), pixel1=(0, 255, 0, 255)
+    let rgba: Vec<u8> = [255u8, 0u8, 128u8, 255u8, 0u8, 255u8, 0u8, 255u8]
+
+    // 1. ImageNet NCHW: [R0, R1, G0, G1, B0, B1]
+    let t_img = preprocess_pixels(rgba.view_of(), 2u32, 1u32, "imagenet", false)?
+    assert t_img.len() == 6u64
+    assert approx_eq(t_img[0], (1.0f32 - 0.485f32) / 0.229f32, 0.0001f32)
+    assert approx_eq(t_img[1], (0.0f32 - 0.485f32) / 0.229f32, 0.0001f32)
+    assert approx_eq(t_img[2], (0.0f32 - 0.456f32) / 0.224f32, 0.0001f32)
+    assert approx_eq(t_img[3], (1.0f32 - 0.456f32) / 0.224f32, 0.0001f32)
+
+    // 2. RMBG NCHW: c/255 - 0.5
+    let t_rmbg = preprocess_pixels(rgba.view_of(), 2u32, 1u32, "rmbg", false)?
+    assert approx_eq(t_rmbg[0], 0.5f32, 0.0001f32)
+    assert approx_eq(t_rmbg[1], -0.5f32, 0.0001f32)
+    assert approx_eq(t_rmbg[3], 0.5f32, 0.0001f32)
+
+    // 3. Unit NHWC: [R0, G0, B0, R1, G1, B1]
+    let t_nhwc = preprocess_pixels(rgba.view_of(), 2u32, 1u32, "unit", true)?
+    assert approx_eq(t_nhwc[0], 1.0f32, 0.0001f32)
+    assert approx_eq(t_nhwc[1], 0.0f32, 0.0001f32)
+    assert approx_eq(t_nhwc[2], 128.0f32 / 255.0f32, 0.0001f32)
+    assert approx_eq(t_nhwc[3], 0.0f32, 0.0001f32)
+    assert approx_eq(t_nhwc[4], 1.0f32, 0.0001f32)
+
+    // 4. Short buffer rejected
+    assert (try preprocess_pixels([1u8, 2u8], 2u32, 1u32, "unit", false)).is_err()
+}
+
+test "normalize_mask_to_u8 handles soft scaling, hard threshold, flat masks, and empty" {
+    let raw: Vec<f32> = [-2.0f32, 0.0f32, 2.0f32]
+    let soft = normalize_mask_to_u8(raw.view_of(), 0u8)
+    assert soft.len() == 3u64
+    assert soft[0] == 0u8
+    assert soft[1] == 128u8
+    assert soft[2] == 255u8
+
+    let hard = normalize_mask_to_u8(raw.view_of(), 129u8)
+    assert hard[0] == 0u8 && hard[1] == 0u8 && hard[2] == 255u8
+
+    // Flat zeros -> all 0 (no NaN / div-by-zero)
+    let zeros = normalize_mask_to_u8([0.0f32, 0.0f32, 0.0f32], 0u8)
+    assert zeros[0] == 0u8 && zeros[1] == 0u8 && zeros[2] == 0u8
+
+    // Flat ones -> all 255
+    let ones = normalize_mask_to_u8([1.0f32, 1.0f32], 0u8)
+    assert ones[0] == 255u8 && ones[1] == 255u8
+
+    // Empty mask
+    let empty: Vec<f32> = []
+    assert normalize_mask_to_u8(empty.view_of(), 0u8).is_empty()
+}
+
+test "composite_cutout preserves RGB with alpha and blends solid backgrounds" {
+    // 2x1 red & green pixels
+    let src = image.Image {
+        w: 2u32,
+        h: 1u32,
+        pixels: [200u8, 40u8, 20u8, 255u8, 10u8, 220u8, 30u8, 255u8],
+    }
+    // Mask: pixel0 opaque (255), pixel1 transparent (0)
+    let mask = image.Image {
+        w: 2u32,
+        h: 1u32,
+        pixels: [255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8],
+    }
+
+    // Transparent mode
+    let (cut, ratio) = composite_cutout(src, mask, 0u8, "")?
+    assert ratio > 0.49 && ratio < 0.51
+    assert cut.pixels[0] == 200u8 && cut.pixels[1] == 40u8 && cut.pixels[2] == 20u8 && cut.pixels[3] == 255u8
+    assert cut.pixels[4] == 10u8 && cut.pixels[5] == 220u8 && cut.pixels[6] == 30u8 && cut.pixels[7] == 0u8
+
+    // Solid blue background (#0000ff)
+    let (solid, ratio2) = composite_cutout(src, mask, 0u8, "#0000ff")?
+    assert ratio2 > 0.49 && ratio2 < 0.51
+    // Foreground pixel stays original red, alpha=255
+    assert solid.pixels[0] == 200u8 && solid.pixels[1] == 40u8 && solid.pixels[2] == 20u8 && solid.pixels[3] == 255u8
+    // Background pixel becomes pure blue #0000ff, alpha=255
+    assert solid.pixels[4] == 0u8 && solid.pixels[5] == 0u8 && solid.pixels[6] == 255u8 && solid.pixels[7] == 255u8
+
+    // Dimension mismatch fails
+    let bad_mask = image.Image { w: 1u32, h: 1u32, pixels: [255u8, 255u8, 255u8, 255u8] }
+    assert (try composite_cutout(src, bad_mask, 0u8, "")).is_err()
+}
+
+test "options structs round-trip cleanly through std.json" {
+    let co = CompressOptions { width: 800u32, height: 600u32, fit: "cover", format: "webp", quality: 92u32 }
+    let co_back = std.json.decode<CompressOptions>(std.json.encode(co))?
+    assert co_back == co
+
+    let ro = RemoveBgOptions { output_format: "jpeg", quality: 90u32, threads: 6i32, use_gpu: true, alpha_threshold: 128u8, bg_hex: "#ffffff" }
+    let ro_back = std.json.decode<RemoveBgOptions>(std.json.encode(ro))?
+    assert ro_back == ro
+}

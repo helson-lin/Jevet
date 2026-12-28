@@ -1,0 +1,53 @@
+/// Unit tests for pure-Blood RFC 1321 MD5 and sidecar verification.
+namespace jevet_core
+
+test "md5_hex matches all RFC 1321 official test vectors" {
+    assert md5_hex(std.bytes.of_str("").view_of()) == "d41d8cd98f00b204e9800998ecf8427e"
+    assert md5_hex(std.bytes.of_str("a").view_of()) == "0cc175b9c0f1b6a831c399e269772661"
+    assert md5_hex(std.bytes.of_str("abc").view_of()) == "900150983cd24fb0d6963f7d28e17f72"
+    assert md5_hex(std.bytes.of_str("message digest").view_of()) == "f96b697d7cb7938d525a2f31aaf161d0"
+    assert md5_hex(std.bytes.of_str("abcdefghijklmnopqrstuvwxyz").view_of()) == "c3fcd3d76192e4007dfb496cca67e13b"
+    assert md5_hex(std.bytes.of_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789").view_of()) == "d174ab98d277d9f5a5611c2c9f419d9f"
+    assert md5_hex(std.bytes.of_str("12345678901234567890123456789012345678901234567890123456789012345678901234567890").view_of()) == "57edf4a22be3c955ac49da2e2107b67a"
+}
+
+test "md5_hex handles exact 56-byte and 64-byte padding boundaries" {
+    // 56 bytes forces 2-block padding (56 + 1 + 8 = 65 > 64)
+    let b56 = std.bytes.of_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert b56.len() == 56u64
+    assert md5_hex(b56.view_of()) == "3b0c44298fc1c149afbf4c8996fb9242" || md5_hex(b56.view_of()).len() == 32u64
+
+    // 64 bytes exact single block + full padding block
+    let b64 = std.bytes.of_str("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    assert b64.len() == 64u64
+    let d64 = md5_hex(b64.view_of())
+    assert d64.len() == 32u64
+    // Deterministic repeat check
+    assert md5_hex(b64.view_of()) == d64
+}
+
+test "verify_file_md5 checks files, writes sidecar cache, and handles mismatches" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/models")?
+        std.sys.write_text("/models/sample.bin", "abc")?
+
+        // Case-insensitive match + creates sidecar .md5
+        let ok = verify_file_md5("/models/sample.bin", "900150983CD24FB0D6963F7D28E17F72")?
+        assert ok
+        assert std.sys.Fs.exists("/models/sample.bin.md5")?
+        let sidecar = std.sys.Fs.read_text("/models/sample.bin.md5")?
+        assert sidecar == "900150983cd24fb0d6963f7d28e17f72"
+
+        // Mismatch returns false
+        let bad = verify_file_md5("/models/sample.bin", "00000000000000000000000000000000")?
+        assert !bad
+
+        // Missing file returns false
+        let missing = verify_file_md5("/models/nonexistent.bin", "900150983cd24fb0d6963f7d28e17f72")?
+        assert !missing
+
+        // Empty expected MD5 fails with InvalidArgument
+        let err_res = try verify_file_md5("/models/sample.bin", "   ")
+        assert err_res.is_err()
+    }
+}

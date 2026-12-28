@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "jevet-native",
+      "version": "0.1.0",
+      "path": "ext/jevet-native",
+      "module": "jevet-native"
+    }
+  ]
+}

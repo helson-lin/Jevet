@@ -1,0 +1,39 @@
+/// `jevet_core`: Native Blood core library (cdylib) for Jevet.
+/// Provides pure-Blood image processing (`pkg/image`), model registry & MD5 verification,
+/// and cross-platform ONNX Runtime background removal via `dlopen`/`LoadLibrary`.
+Package {
+    name: "jevet_core"
+    version: "0.1.0"
+    toolchain: "0.0.25"
+    src: "src"
+    deps: [
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "jort_*",
+            "jevet_version",
+            "jevet_last_error",
+            "jevet_ort_init",
+            "jevet_ort_session_warmup",
+            "jevet_ort_clear_cache",
+            "jevet_ort_cached_sessions",
+            "jevet_probe_image_file",
+            "jevet_compress_file",
+            "jevet_remove_bg_file",
+            "jevet_models_scan",
+            "jevet_verify_md5",
+        ]
+        common: Link {
+            c_sources: ["csrc/ort_shim.c"]
+            include_dirs: ["vendor/include"]
+            c_flags: ["-O3", "-Wall", "-Wextra"]
+        }
+        linux: Link {
+            libs: ["dl", "pthread", "m"]
+        }
+        macos: Link {
+            libs: ["pthread", "m"]
+        }
+    }
+}
