@@ -1,22 +1,14 @@
 # Logs
 logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
-node_modules
+# Build & release outputs
 dist
-dist-ssr
-dist-electron
 release
 *.local
 model
 
-# Editor directories and files
-.vscode/.debug.env
+# Editor & OS files
 .idea
 .DS_Store
 *.suo
@@ -24,9 +16,3 @@ model
 *.njsproj
 *.sln
 *.sw?
-
-# lockfile
-package-lock.json
-pnpm-lock.yaml
-yarn.lock
-out/

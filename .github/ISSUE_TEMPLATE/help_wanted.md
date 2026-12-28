@@ -1,6 +1,6 @@
 ---
 name: 🥺 Help wanted
-about: Confuse about the use of electron-vue-vite
+about: Ask a question or get help using Foldjay
 title: "[Help] the title of help wanted report"
 labels: help wanted
 assignees: ''
