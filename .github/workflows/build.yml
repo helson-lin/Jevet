@@ -157,33 +157,55 @@ jobs:
           nsh check
           nsh package --target windows --out dist
 
-      - name: Bundle native core & ONNX Runtime DLLs and create portable ZIP
+      - name: Bundle Windows libraries and rebuild the portable ZIP and installer
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $exe = Get-ChildItem -Path "app\dist" -Filter "*.exe" -Recurse | Select-Object -First 1
-          if (-not $exe) {
-            Write-Error "No packaged .exe found under app\dist"
-            Get-ChildItem -Path "app\dist" -Recurse
-            exit 1
-          }
-
-          $pkgDir = $exe.Directory.FullName
+          # NSH also writes Foldjay-setup.exe in dist. Only the app directory belongs in the ZIP.
+          $pkgDir = (Get-Item -LiteralPath "app\dist\Foldjay\Foldjay.exe").Directory.FullName
           Copy-Item -Force "core\dist\jevet_core.dll" -Destination $pkgDir
           Copy-Item -Force "app\.local-runtime\onnxruntime\lib\*.dll" -Destination $pkgDir
 
-          New-Item -ItemType Directory -Force -Path "release" | Out-Null
-          $outZip = Resolve-Path "release" | ForEach-Object { Join-Path $_ "Foldjay-windows-x64.zip" }
-          if (Test-Path $outZip) { Remove-Item -Force $outZip }
-          Compress-Archive -Path (Join-Path $pkgDir "*") -DestinationPath $outZip -Force
+          $release = (New-Item -ItemType Directory -Force -Path "release").FullName
+          Compress-Archive -LiteralPath $pkgDir -DestinationPath "$release\Foldjay-windows-x64.zip" -Force
 
-          Get-Item $outZip | Format-Table Name, Length
+          # The installer emitted by nsh package predates the DLL copies above.
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /Q "/O$release" "app\dist\Foldjay.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          Get-Item -LiteralPath "$release\Foldjay-setup.exe"
 
-      - name: Upload Windows build artifact
+      - name: Verify native libraries in the extracted Windows ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $check = Join-Path $env:RUNNER_TEMP "foldjay-portable"
+          Expand-Archive -LiteralPath "release\Foldjay-windows-x64.zip" -DestinationPath $check
+          $appDir = (Get-Item -LiteralPath "$check\Foldjay\Foldjay.exe").Directory.FullName
+          Get-Item -LiteralPath "$appDir\nsh\bundle.nshc", "$appDir\onnxruntime_providers_shared.dll"
+          $exports = @{
+            "jevet_core.dll" = @("jevet_version", "jevet_verify_md5", "jevet_models_scan")
+            "onnxruntime.dll" = @("OrtGetApiBase")
+          }
+          foreach ($dll in $exports.Keys) {
+            $handle = [System.Runtime.InteropServices.NativeLibrary]::Load((Join-Path $appDir $dll))
+            try {
+              foreach ($symbol in $exports[$dll]) {
+                [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($handle, $symbol)
+              }
+            } finally {
+              [System.Runtime.InteropServices.NativeLibrary]::Free($handle)
+            }
+          }
+
+      - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: foldjay-windows-x64
-          path: release/Foldjay-windows-x64.zip
+          path: |
+            release/Foldjay-windows-x64.zip
+            release/Foldjay-setup.exe
           retention-days: 14
 
   release:
@@ -207,6 +229,7 @@ jobs:
         with:
           files: |
             release-assets/*.dmg
+            release-assets/*.exe
             release-assets/*.zip
           draft: false
           prerelease: false
