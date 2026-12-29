@@ -18,6 +18,10 @@ A free, open-source native desktop studio for offline AI background removal, ima
 
 ---
 
+## Screenshots
+
+![Foldjay on macOS showing the original photo and the AI cutout in a split preview](design/screenshots/macos-background-removal.webp)
+
 ## Features
 
 - **Offline AI Background Removal**: 6 built-in segmentation models with high-resolution RGB-preserving cutout compositing, live split-view comparison, optional hard-edge cutoff threshold, and solid backdrop swatches.

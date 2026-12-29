@@ -18,6 +18,10 @@
 
 ---
 
+## 软件截图
+
+![Foldjay 叠羽在 macOS 上分屏对比原图和 AI 抠图结果](design/screenshots/macos-background-removal.webp)
+
 ## 功能特性
 
 - **离线 AI 智能抠图**：内置 6 款主流前景分割模型，高分辨率保留原图 RGB 细节，支持实时分屏对比、硬边缘阈值调节与自定义背景色填充。
