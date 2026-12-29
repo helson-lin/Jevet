@@ -91,7 +91,7 @@ import {
   updateSettings,
   webpLossy,
 } from "../store/appStore";
-import { Button, easeLayout, Icon, motion, Select, type SelectItem, Slider, Spinner, Switch, tip } from "../ui";
+import { Button, ColorPickerButton, easeLayout, Icon, motion, Select, type SelectItem, Slider, Spinner, Switch, tip } from "../ui";
 
 type ResizeFieldId = "w" | "h" | "pct";
 const SCALE_PRESETS = [25, 50, 75, 100, 200] as const;
@@ -110,37 +110,47 @@ function SectionBlock(props: {
   sectionKey: string;
   title: string;
   badge?: string;
+  divider?: boolean;
   children: unknown;
 }) {
   const open = () => !!inspSections()[props.sectionKey];
   return (
-    <View class="border-b border-sidebar-border">
-      <BaseButton
-        accessibilityLabel={props.title}
-        accessibilityState={{ expanded: open() }}
-        onPress={() => {
-          easeLayout(150);
-          toggleInspSection(props.sectionKey);
-        }}
-        class={`h-9.5 flex-row items-center justify-between px-3.5 hover:bg-secondary/50 ${motion.colorFade}`}
-      >
-        <View class="flex-row items-center gap-1.5 min-w-0">
-          <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
-          <Text class="truncate text-xs font-semibold text-sidebar-foreground">
+    <View>
+      <If when={props.divider !== false}>
+        <View class="mx-3.5 my-0.5 h-px bg-sidebar-border/45" />
+      </If>
+      <View class="px-1.5 py-0.5">
+        <BaseButton
+          accessibilityLabel={props.title}
+          accessibilityState={{ expanded: open() }}
+          onPress={() => {
+            easeLayout(150);
+            toggleInspSection(props.sectionKey);
+          }}
+          class={`h-8.5 flex-row items-center justify-between gap-2 rounded-lg px-2 hover:bg-accent/65 ${motion.colorFade}`}
+        >
+          <Text
+            class={`flex-1 min-w-0 truncate text-xs font-semibold ${
+              open() ? "text-sidebar-foreground" : "text-sidebar-foreground/85"
+            }`}
+          >
             {props.title}
           </Text>
-        </View>
-        <If when={props.badge}>
-          <Text
-            class="text-[11px] font-mono text-muted-foreground whitespace-nowrap"
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {props.badge}
-          </Text>
-        </If>
-      </BaseButton>
+          <View class="flex-row items-center gap-1.5 shrink-0">
+            <If when={props.badge}>
+              <Text
+                class="text-[11px] font-mono text-muted-foreground whitespace-nowrap"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {props.badge}
+              </Text>
+            </If>
+            <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+          </View>
+        </BaseButton>
+      </View>
       <If when={open()}>
-        <View class="px-3.5 pb-3.5 pt-1 gap-2.5">{props.children as any}</View>
+        <View class="px-3.5 pb-3.5 pt-1.5 gap-3">{props.children as any}</View>
       </If>
     </View>
   );
@@ -485,7 +495,7 @@ export function DockedInspector(props: { compact?: boolean }) {
       class={`${props.compact ? "w-62" : "w-64"} shrink-0 justify-between rounded-2xl border border-sidebar-border bg-sidebar overflow-hidden`}
     >
       {/* Inspector Header */}
-      <View class="h-11 flex-row items-center justify-between border-b border-sidebar-border px-3.5">
+      <View class="h-11 flex-row items-center justify-between border-b border-sidebar-border/55 px-3.5">
         <View class="flex-row items-center gap-2 min-w-0">
           <View
             class="size-2 rounded-full shrink-0"
@@ -495,7 +505,7 @@ export function DockedInspector(props: { compact?: boolean }) {
             {t(tool())}
           </Text>
         </View>
-        <View class="flex-row items-center gap-0.5">
+        <View class="-mr-1.5 flex-row items-center gap-0.5 shrink-0">
           <BaseButton
             tooltip={tip(t("resetTool"), "bottom")}
             accessibilityLabel={t("resetTool")}
@@ -522,7 +532,7 @@ export function DockedInspector(props: { compact?: boolean }) {
       {/* Active Recipe Banner */}
       <If when={activeRecipe()}>
         {(rec) => (
-          <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border bg-accent/55 px-3.5 py-2">
+          <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border/55 bg-accent/55 px-3.5 py-2">
             <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
               <Icon name="sparkles" size={12} tone="primary" />
               <Text class="truncate text-[11px] font-medium text-accent-foreground">
@@ -542,12 +552,14 @@ export function DockedInspector(props: { compact?: boolean }) {
 
       {/* Scrollable Tool Parameters */}
       <Scroll class="flex-1 min-h-0">
+        <View class="py-1">
         {/* ================= CUTOUT ================= */}
         <If when={tool() === "cut"}>
           <SectionBlock
             sectionKey="modelBg"
             title={t("sectionModelBg")}
             badge={modelMetaFor(settings().selectedModel).name}
+            divider={false}
           >
             <Select
               accessibilityLabel={t("model")}
@@ -564,8 +576,8 @@ export function DockedInspector(props: { compact?: boolean }) {
               popupClass="w-64"
             />
 
-            <View class="gap-1.5 pt-0.5">
-              <Text class="text-[11px] font-medium text-muted-foreground">{t("bg")}</Text>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("bg")}</Text>
               <View class="flex-row flex-wrap items-center gap-2">
                 <Each of={BG_SWATCHES} key={(sw) => String(sw.id)}>
                   {(sw) => {
@@ -590,37 +602,23 @@ export function DockedInspector(props: { compact?: boolean }) {
                     );
                   }}
                 </Each>
-                {/* Custom HEX swatch */}
-                <BaseButton
-                  accessibilityLabel={t("customHex")}
-                  onPress={() => setBgSwatch(6)}
+                {/* Custom Color Picker Popover */}
+                <ColorPickerButton
+                  testID="cutout-bg-custom-picker"
+                  size="md"
+                  value={customBgHex()}
+                  active={bgSwatchId() === 6}
+                  accessibilityLabel={t("customColor")}
+                  onOpen={() => setBgSwatch(6)}
                   onMouseEnter={() => hoverBgHex.set(customBgHex())}
                   onMouseLeave={() => hoverBgHex.set(null)}
-                  class={`size-6 items-center justify-center rounded-full border-2 ${motion.controlPress} ${
-                    bgSwatchId() === 6
-                      ? "border-primary"
-                      : "border-dashed border-muted-foreground/60"
-                  }`}
-                  style={{ backgroundColor: customBgHex() }}
+                  onChange={(hex) => {
+                    customBgHex.set(hex);
+                    if (bgSwatchId() !== 6) setBgSwatch(6);
+                    else scheduleCutoutRecompose(currentItem()?.id, 90);
+                  }}
                 />
               </View>
-
-              <If when={bgSwatchId() === 6}>
-                <View class="flex-row items-center gap-2 pt-1">
-                  <Text class="text-[11px] font-mono text-muted-foreground">HEX</Text>
-                  <Input
-                    value={customBgHex()}
-                    placeholder="#f7f7f7"
-                    onChange={({ value }) => {
-                      customBgHex.set(value);
-                      if (/^#?[0-9a-fA-F]{6}$/.test(value.trim())) {
-                        scheduleCutoutRecompose(currentItem()?.id, 120);
-                      }
-                    }}
-                    class="flex-1 h-7.5 rounded-md border border-input bg-card px-2 font-mono text-xs text-foreground"
-                  />
-                </View>
-              </If>
             </View>
           </SectionBlock>
 
@@ -670,7 +668,7 @@ export function DockedInspector(props: { compact?: boolean }) {
               }}
             />
             <Switch
-              compact
+              dense
               label={t("hard")}
               checked={hardEdge()}
               onChange={(checked) => {
@@ -693,7 +691,7 @@ export function DockedInspector(props: { compact?: boolean }) {
               />
             </If>
             <Switch
-              compact
+              dense
               label={t("alphaMask")}
               checked={maskOnlyPreview()}
               onChange={(checked) => {
@@ -715,7 +713,7 @@ export function DockedInspector(props: { compact?: boolean }) {
             }
           >
             <Switch
-              compact
+              dense
               label={t("trimMargins")}
               checked={cutoutTrim()}
               onChange={(checked) => {
@@ -723,8 +721,8 @@ export function DockedInspector(props: { compact?: boolean }) {
                 scheduleCutoutRecompose(currentItem()?.id, 70);
               }}
             />
-            <View class="gap-1">
-              <Text class="text-[11px] font-medium text-muted-foreground">{t("canvasPreset")}</Text>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("canvasPreset")}</Text>
               <Select
                 accessibilityLabel={t("canvasPreset")}
                 items={canvasItems()}
@@ -751,7 +749,7 @@ export function DockedInspector(props: { compact?: boolean }) {
                 }}
               />
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-[11px] font-medium text-muted-foreground">{t("alignMode")}</Text>
+                <Text class="text-xs font-medium text-foreground">{t("alignMode")}</Text>
                 <View class="h-7.5 flex-row items-center rounded-md border border-border bg-muted p-0.5">
                   <BaseButton
                     onPress={() => {
@@ -778,7 +776,7 @@ export function DockedInspector(props: { compact?: boolean }) {
                 </View>
               </View>
               <Switch
-                compact
+                dense
                 label={t("safeGuide")}
                 checked={cutoutShowSafeGuide()}
                 onChange={cutoutShowSafeGuide.set}
@@ -801,7 +799,7 @@ export function DockedInspector(props: { compact?: boolean }) {
             }
           >
             <Switch
-              compact
+              dense
               label={t("contactShadow")}
               checked={cutoutShadowOn()}
               onChange={(checked) => {
@@ -824,7 +822,7 @@ export function DockedInspector(props: { compact?: boolean }) {
               />
             </If>
             <Switch
-              compact
+              dense
               label={t("outerStroke")}
               checked={cutoutStrokeOn()}
               onChange={(checked) => {
@@ -845,8 +843,8 @@ export function DockedInspector(props: { compact?: boolean }) {
                   scheduleCutoutRecompose(currentItem()?.id, 90);
                 }}
               />
-              <View class="flex-row items-center justify-between">
-                <Text class="text-[11px] font-medium text-muted-foreground">{t("strokeColor")}</Text>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-xs font-medium text-foreground">{t("strokeColor")}</Text>
                 <View class="flex-row items-center gap-1.5">
                   <Each of={STROKE_SWATCHES} key={(hex) => hex}>
                     {(hex) => (
@@ -863,6 +861,17 @@ export function DockedInspector(props: { compact?: boolean }) {
                       />
                     )}
                   </Each>
+                  <ColorPickerButton
+                    testID="cutout-stroke-custom-picker"
+                    size="sm"
+                    value={cutoutStrokeHex()}
+                    active={!(STROKE_SWATCHES as readonly string[]).includes(cutoutStrokeHex().toLowerCase())}
+                    accessibilityLabel={t("customColor")}
+                    onChange={(hex) => {
+                      cutoutStrokeHex.set(hex);
+                      scheduleCutoutRecompose(currentItem()?.id, 90);
+                    }}
+                  />
                 </View>
               </View>
             </If>
@@ -871,7 +880,7 @@ export function DockedInspector(props: { compact?: boolean }) {
 
         {/* ================= COMPRESS ================= */}
         <If when={tool() === "compress"}>
-          <SectionBlock sectionKey="sizeMeter" title={t("sectionSizeMeter")}>
+          <SectionBlock sectionKey="sizeMeter" title={t("sectionSizeMeter")} divider={false}>
             {() => {
               const cur = item();
               const origBytes = cur?.info?.byteSize ?? 0;
@@ -1041,7 +1050,7 @@ export function DockedInspector(props: { compact?: boolean }) {
           <SectionBlock sectionKey="formatOpts" title={t("sectionFormatOpts")}>
             <If when={fmt() === "PNG"}>
               <Switch
-                compact
+                dense
                 label={t("pngQuantize")}
                 checked={pngQuantize()}
                 onChange={(checked) => {
@@ -1049,11 +1058,13 @@ export function DockedInspector(props: { compact?: boolean }) {
                   scheduleCompressPreview(currentItem()?.id, 80);
                 }}
               />
-              <Text class="text-[11px] text-muted-foreground">{t("pngQuantizeSub")}</Text>
+              <Text class="-mt-1.5 text-[11px] leading-4 text-muted-foreground">
+                {t("pngQuantizeSub")}
+              </Text>
             </If>
             <If when={fmt() === "WebP"}>
               <Switch
-                compact
+                dense
                 label={t("webpLossy")}
                 checked={webpLossy()}
                 onChange={(checked) => {
@@ -1061,11 +1072,13 @@ export function DockedInspector(props: { compact?: boolean }) {
                   scheduleCompressPreview(currentItem()?.id, 80);
                 }}
               />
-              <Text class="text-[11px] text-muted-foreground">{t("webpLossySub")}</Text>
+              <Text class="-mt-1.5 text-[11px] leading-4 text-muted-foreground">
+                {t("webpLossySub")}
+              </Text>
             </If>
             <If when={fmt() === "JPEG"}>
-              <View class="flex-row items-center justify-between">
-                <Text class="text-[11px] font-medium text-muted-foreground">{t("flattenBg")}</Text>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-xs font-medium text-foreground">{t("flattenBg")}</Text>
                 <View class="flex-row items-center gap-1.5">
                   <Each of={FLATTEN_SWATCHES} key={(hex) => hex}>
                     {(hex) => (
@@ -1082,6 +1095,17 @@ export function DockedInspector(props: { compact?: boolean }) {
                       />
                     )}
                   </Each>
+                  <ColorPickerButton
+                    testID="compress-flatten-custom-picker"
+                    size="sm"
+                    value={flattenBgHex()}
+                    active={!(FLATTEN_SWATCHES as readonly string[]).includes(flattenBgHex().toLowerCase())}
+                    accessibilityLabel={t("customColor")}
+                    onChange={(hex) => {
+                      flattenBgHex.set(hex);
+                      scheduleCompressPreview(currentItem()?.id, 100);
+                    }}
+                  />
                 </View>
               </View>
             </If>
@@ -1090,16 +1114,18 @@ export function DockedInspector(props: { compact?: boolean }) {
 
         {/* ================= CONVERT ================= */}
         <If when={tool() === "convert"}>
-          <SectionBlock sectionKey="formatOpts" title={t("sectionFormatOpts")}>
+          <SectionBlock sectionKey="formatOpts" title={t("sectionFormatOpts")} divider={false}>
             <Text class="text-xs text-muted-foreground">{t("keep")}</Text>
             <If when={fmt() === "ICO"}>
               <Switch
-                compact
+                dense
                 label={t("multiSizeIco")}
                 checked={multiSizeIco()}
                 onChange={multiSizeIco.set}
               />
-              <Text class="text-[11px] text-muted-foreground">{t("multiSizeIcoSub")}</Text>
+              <Text class="-mt-1.5 text-[11px] leading-4 text-muted-foreground">
+                {t("multiSizeIcoSub")}
+              </Text>
             </If>
           </SectionBlock>
         </If>
@@ -1107,7 +1133,7 @@ export function DockedInspector(props: { compact?: boolean }) {
         {/* ================= RESIZE ================= */}
         <If when={tool() === "resize"}>
           <View testID="resize-dock-controls">
-            <SectionBlock sectionKey="dimensions" title={t("sectionDimensions")}>
+            <SectionBlock sectionKey="dimensions" title={t("sectionDimensions")} divider={false}>
               {/* Unit switcher [px | %] */}
               <View
                 accessibilityLabel={t("resizeMode")}
@@ -1394,8 +1420,8 @@ export function DockedInspector(props: { compact?: boolean }) {
 
             <SectionBlock sectionKey="resizeOpts" title={t("sectionOptions")}>
               <If when={resizeMode() === "pixels" && !lockAspect()}>
-                <View class="gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">{t("resizeFit")}</Text>
+                <View class="gap-1.5">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("resizeFit")}</Text>
                   <Select
                     accessibilityLabel={t("resizeFit")}
                     items={[
@@ -1451,12 +1477,13 @@ export function DockedInspector(props: { compact?: boolean }) {
             </SectionBlock>
           </View>
         </If>
+        </View>
       </Scroll>
 
       {/* Pinned Inspector Footer: Output Format + Full-Width Primary Split Export CTA */}
       <View
         testID="export-dock-controls"
-        class="border-t border-sidebar-border px-3.5 py-3 gap-2"
+        class="border-t border-sidebar-border/65 px-3.5 py-3 gap-2"
       >
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-xs font-medium text-muted-foreground">{t("format")}</Text>

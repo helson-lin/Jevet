@@ -8,6 +8,9 @@ import { SecondaryDialogs } from "./src/components/SecondaryDialogs";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
 import { Stage } from "./src/components/Stage";
+import { WorkflowCanvas } from "./src/components/WorkflowCanvas";
+import { WorkflowInspector } from "./src/components/WorkflowInspector";
+import { WorkflowJsonDialog } from "./src/components/WorkflowJsonDialog";
 import { headingTracking, t } from "./src/i18n";
 import {
   activeTool,
@@ -45,7 +48,15 @@ import {
   sizeForItem,
   toastNotice,
   undoQueueChange,
+  workspaceMode,
 } from "./src/store/appStore";
+import {
+  activeWorkflow,
+  runWorkflowQueue,
+  workflowDisplayName,
+  workflowJsonModalOpen,
+  workflowRunBusy,
+} from "./src/store/workflowStore";
 import { Button, easeLayout, Icon, motion, SegmentedTabs, Spinner, tip } from "./src/ui";
 
 let bootstrapped = false;
@@ -81,7 +92,13 @@ async function pickImagesFromDialog(): Promise<void> {
 }
 
 function isModalOpen(): boolean {
-  return settingsOpen() || exportDialogOpen() || onboardingOpen() || secondaryDialog() !== null;
+  return (
+    settingsOpen() ||
+    exportDialogOpen() ||
+    onboardingOpen() ||
+    workflowJsonModalOpen() ||
+    secondaryDialog() !== null
+  );
 }
 
 function ensureBootstrapped(): void {
@@ -204,7 +221,8 @@ export function App() {
   // Compact mode (<1040pt): when both Stage + Right Inspector are active (non-empty queue),
   // Left Sidebar automatically switches to an overlay drawer so Stage never squeezes below ~620pt.
   const isCompact = () => windowWidth() < 1040;
-  const showInspector = () => !!cur() && inspectorOpen() && !focusMode();
+  const showInspector = () =>
+    (!!cur() || workspaceMode() === "workflow") && inspectorOpen() && !focusMode();
   const useCompactDrawer = () => isCompact() && showInspector();
   const showInlineSidebar = () => sidebarOpen() && !focusMode() && !useCompactDrawer();
 
@@ -231,9 +249,11 @@ export function App() {
     return Math.max(12, controls + 12);
   };
 
-  // Show compare SegmentedTabs for both Cutout and Compress when an image is loaded
+  // Show compare SegmentedTabs for Cutout, Compress, and Workflow modes whenever an image is loaded
   const showCompareTabs = () =>
-    !!cur() && (activeTool() === "cut" || activeTool() === "compress");
+    !!cur() &&
+    (workspaceMode() === "workflow" ||
+      (workspaceMode() === "tool" && (activeTool() === "cut" || activeTool() === "compress")));
 
   // Persistent Header Export CTA whenever the Right Inspector is collapsed or in Focus Mode
   const showHeaderExport = () => !!cur() && (!inspectorOpen() || focusMode());
@@ -305,13 +325,27 @@ export function App() {
         {/* Track 2: Stage-Aligned Center Track (Title+Dims left · Optically Centered Compare Tabs) */}
         <View class="flex-1 min-w-0 h-full flex-row items-center gap-2 px-1">
           <View class="flex-1 min-w-0 justify-center gap-0.5">
-            <Text
-              testID="header-title"
-              role="header"
-              class={`truncate text-sm font-semibold text-foreground ${headingTracking()}`}
-            >
-              {t(activeTool())}
-            </Text>
+            <View class="flex-row items-center gap-1.5 min-w-0">
+              <Text
+                testID="header-title"
+                role="header"
+                class={`truncate text-sm font-semibold text-foreground ${headingTracking()}`}
+              >
+                {workspaceMode() === "workflow"
+                  ? workflowDisplayName(activeWorkflow())
+                  : t(activeTool())}
+              </Text>
+              <If when={workspaceMode() === "workflow"}>
+                <View class="rounded bg-secondary px-1.5 py-0.5 shrink-0">
+                  <Text
+                    class="text-[10px] font-medium text-muted-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {`${activeWorkflow().steps.filter((s) => s.enabled).length} ${t("workflowStepsUnit")}`}
+                  </Text>
+                </View>
+              </If>
+            </View>
             <If when={cur()}>
               {(item) => {
                 const dims = () => {
@@ -361,34 +395,51 @@ export function App() {
               class="h-8 flex-row items-center overflow-hidden rounded-[8px] bg-primary shadow-xs"
             >
               <BaseButton
-                disabled={exportBusy()}
-                accessibilityLabel={t("export")}
-                onPress={() => openExport(false)}
+                disabled={exportBusy() || workflowRunBusy()}
+                accessibilityLabel={workspaceMode() === "workflow" ? t("runWorkflow") : t("export")}
+                onPress={() => {
+                  if (workspaceMode() === "workflow") void runWorkflowQueue(false);
+                  else openExport(false);
+                }}
                 class={`relative h-8 flex-row items-center gap-1.5 px-3 hover:opacity-90 disabled:opacity-50 ${motion.colorFade}`}
               >
-                <If when={!exportBusy()} else={<Spinner size={12} tone="primary-foreground" />}>
+                <If
+                  when={!(exportBusy() || workflowRunBusy())}
+                  else={<Spinner size={12} tone="primary-foreground" />}
+                >
                   <Icon name="export" size={13} tone="primary-foreground" />
                 </If>
                 <Text class="text-xs font-semibold text-primary-foreground whitespace-nowrap">
-                  {t("exportShort")}
+                  {workspaceMode() === "workflow" ? t("runWorkflow") : t("exportShort")}
                 </Text>
               </BaseButton>
               <View class="h-4 w-px bg-primary-foreground/20" />
               <MenuButton
-                disabled={exportBusy()}
+                disabled={exportBusy() || workflowRunBusy()}
                 accessibilityLabel={t("exportOptions")}
                 items={[
-                  { id: "one", label: t("one") },
+                  { id: "one", label: workspaceMode() === "workflow" ? t("runWorkflowOne") : t("one") },
                   ...(queue().length > 1
-                    ? [{ id: "all", label: `${t("all")} (${queue().length})` }]
+                    ? [
+                        {
+                          id: "all",
+                          label: `${workspaceMode() === "workflow" ? t("runWorkflowAll") : t("all")} (${queue().length})`,
+                        },
+                      ]
                     : []),
                   { id: "copy", label: t("copyResult") },
-                  ...(activeTool() === "cut" ? [{ id: "mask", label: t("exportMask") }] : []),
+                  ...(workspaceMode() === "tool" && activeTool() === "cut"
+                    ? [{ id: "mask", label: t("exportMask") }]
+                    : []),
                 ]}
                 onSelect={({ id }) => {
-                  if (id === "one") openExport(false);
-                  else if (id === "all") openExport(true);
-                  else if (id === "copy") void copyCurrentResultToClipboard();
+                  if (id === "one") {
+                    if (workspaceMode() === "workflow") void runWorkflowQueue(false);
+                    else openExport(false);
+                  } else if (id === "all") {
+                    if (workspaceMode() === "workflow") void runWorkflowQueue(true);
+                    else openExport(true);
+                  } else if (id === "copy") void copyCurrentResultToClipboard();
                   else if (id === "mask") void exportCurrentAlphaMask();
                 }}
                 class="h-8 w-7 items-center justify-center hover:opacity-90"
@@ -398,7 +449,7 @@ export function App() {
             </View>
           </If>
 
-          <If when={cur()}>
+          <If when={cur() || workspaceMode() === "workflow"}>
             <BaseButton
               testID="inspector-toggle"
               tooltip={tip(t("toggleInspector"), "bottom")}
@@ -459,9 +510,14 @@ export function App() {
           <Sidebar onPickFiles={() => void pickImagesFromDialog()} />
         </If>
 
-        {/* Pure Unobstructed Center Stage */}
+        {/* Center Region: Image Darkroom Stage (tools) OR Visual Workflow Pipeline Canvas (workflows) */}
         <View class="flex-1 min-w-0 min-h-0 relative">
-          <Stage onPickFiles={() => void pickImagesFromDialog()} />
+          <If
+            when={workspaceMode() === "workflow"}
+            else={<Stage onPickFiles={() => void pickImagesFromDialog()} />}
+          >
+            <WorkflowCanvas onPickFiles={() => void pickImagesFromDialog()} />
+          </If>
 
           {/* Non-blocking Floating Toast anchored above Zoom Pill inside Stage */}
           <If when={!hasModal() ? toastNotice() : null}>
@@ -510,7 +566,12 @@ export function App() {
         </View>
 
         <If when={showInspector()}>
-          <DockedInspector compact={isCompact()} />
+          <If
+            when={workspaceMode() === "workflow"}
+            else={<DockedInspector compact={isCompact()} />}
+          >
+            <WorkflowInspector compact={isCompact()} />
+          </If>
         </If>
 
         {/* Compact Mode (<1040pt) Left Overlay Drawer */}
@@ -532,6 +593,7 @@ export function App() {
       <OnboardingDialog onPickFiles={() => void pickImagesFromDialog()} />
       <SettingsDialog />
       <ExportDialog />
+      <WorkflowJsonDialog />
       <SecondaryDialogs />
     </View>
   );

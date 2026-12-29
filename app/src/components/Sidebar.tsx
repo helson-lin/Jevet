@@ -1,12 +1,9 @@
-import { Image, List, openUrl, Scroll, Text, View } from "nsh";
+import { Image, List, openUrl, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, MenuButton, MenuItem, MenuSeparator } from "nsh/base";
 import { GITHUB_REPO_URL } from "../appInfo";
 import { LOCALE_OPTIONS, locale, t } from "../i18n";
 import {
-  activeRecipeId,
   activeTool,
-  allRecipes,
-  applyRecipe,
   clearQueue,
   drawerOpen,
   formatBytes,
@@ -15,10 +12,8 @@ import {
   pasteFromClipboard,
   previewBusy,
   queue,
-  recipesExpanded,
   removeItem,
   retryFailedExports,
-  saveCustomRecipe,
   selectedId,
   selectItem,
   setFormatForActiveTool,
@@ -26,8 +21,10 @@ import {
   settings,
   type ToolKind,
   updateSettings,
+  workspaceMode,
 } from "../store/appStore";
-import { easeLayout, Icon, type IconName, motion, Spinner, tip } from "../ui";
+import { activeWorkflowId, selectWorkflow, workflowPreviewBusy } from "../store/workflowStore";
+import { Icon, type IconName, motion, Spinner, tip } from "../ui";
 
 const TOOL_TILES: { id: ToolKind; icon: IconName; bg: string }[] = [
   { id: "cut", icon: "wand", bg: "#8a4ff0" },
@@ -53,11 +50,11 @@ export function Sidebar(props: { onPickFiles: () => void; isDrawer?: boolean }) 
       }`}
     >
       <View class="flex-1 min-h-0">
-        {/* Primary 4 Tools */}
+        {/* Primary Navigation Menu (4 Tools + Independent Workflows Menu) */}
         <View class="gap-1">
           <Each of={TOOL_TILES} key={(item) => item.id}>
             {(item) => {
-              const active = () => activeTool() === item().id;
+              const active = () => workspaceMode() === "tool" && activeTool() === item().id;
               const label = () => (item().id === "cut" ? t("cutShort") : t(item().id));
               return (
                 <BaseButton
@@ -89,84 +86,35 @@ export function Sidebar(props: { onPickFiles: () => void; isDrawer?: boolean }) 
               );
             }}
           </Each>
-        </View>
 
-        {/* Calm Collapsible Presets / Recipes Row */}
-        <View class="mt-2.5 border-t border-sidebar-border pt-2">
+          {/* Independent Workflows Menu Item */}
           <BaseButton
-            testID="recipes-toggle-btn"
-            accessibilityLabel={t("recipes")}
-            accessibilityState={{ expanded: recipesExpanded() }}
+            testID="nav-workflow"
+            accessibilityLabel={t("workflows")}
             onPress={() => {
-              easeLayout(150);
-              recipesExpanded.set(!recipesExpanded());
+              selectWorkflow(activeWorkflowId());
+              if (props.isDrawer) drawerOpen.set(false);
             }}
-            class={`h-8 flex-row items-center justify-between rounded-(--radius) px-2 hover:bg-secondary/60 ${motion.colorFade}`}
+            class={`h-9 flex-row items-center gap-2.5 rounded-(--radius) px-2 focus-visible:ring-2 focus-visible:ring-ring ${motion.colorFade} ${
+              workspaceMode() === "workflow" ? "bg-accent" : "hover:bg-secondary/60"
+            }`}
           >
-            <View class="flex-row items-center gap-2 min-w-0">
-              <Icon name="sparkles" size={13} tone={activeRecipeId() ? "primary" : "muted"} />
-              <Text class="truncate text-xs font-medium text-sidebar-foreground">
-                {t("recipes")}
-              </Text>
-              <If when={activeRecipeId()}>
-                <View class="size-1.5 rounded-full bg-primary" />
-              </If>
+            <View
+              class="size-6 items-center justify-center rounded-[6.5px]"
+              style={{ backgroundColor: "#6366f1" }}
+            >
+              <Icon name="layers" size={14} tone="white" />
             </View>
-            <Icon
-              name={recipesExpanded() ? "chevron-down" : "chevron-right"}
-              size={12}
-              tone="muted"
-            />
+            <Text
+              class={`flex-1 truncate text-[13px] whitespace-nowrap ${
+                workspaceMode() === "workflow"
+                  ? "font-medium text-accent-foreground"
+                  : "font-normal text-sidebar-foreground"
+              }`}
+            >
+              {t("workflows")}
+            </Text>
           </BaseButton>
-
-          <If when={recipesExpanded()}>
-            <Scroll class="mt-1 max-h-44">
-              <View class="gap-0.5 pr-1">
-                <Each of={allRecipes()} key={(r) => r.id}>
-                  {(rec) => {
-                    const isActive = () => activeRecipeId() === rec().id;
-                    const title = () =>
-                      rec().nameKey ? t(rec().nameKey!) : rec().customName ?? rec().id;
-                    const sub = () => (rec().subKey ? t(rec().subKey!) : rec().customSub ?? "");
-                    return (
-                      <BaseButton
-                        testID={`recipe-${rec().id}`}
-                        onPress={() => {
-                          applyRecipe(rec().id);
-                          if (props.isDrawer) drawerOpen.set(false);
-                        }}
-                        class={`rounded-md px-2 py-1.5 ${motion.colorFade} ${
-                          isActive() ? "bg-accent" : "hover:bg-secondary/60"
-                        }`}
-                      >
-                        <Text
-                          class={`truncate text-[11px] ${
-                            isActive()
-                              ? "font-semibold text-accent-foreground"
-                              : "font-medium text-sidebar-foreground"
-                          }`}
-                        >
-                          {title()}
-                        </Text>
-                        <If when={sub()}>
-                          <Text class="truncate text-[10px] text-muted-foreground">{sub()}</Text>
-                        </If>
-                      </BaseButton>
-                    );
-                  }}
-                </Each>
-                <BaseButton
-                  onPress={() => void saveCustomRecipe()}
-                  class={`flex-row items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-secondary/60 ${motion.colorFade}`}
-                >
-                  <Icon name="plus" size={11} tone="muted" />
-                  <Text class="text-[11px] font-medium text-muted-foreground">
-                    {t("saveRecipe")}
-                  </Text>
-                </BaseButton>
-              </View>
-            </Scroll>
-          </If>
         </View>
 
         {/* Queue Header */}
@@ -245,8 +193,10 @@ export function Sidebar(props: { onPickFiles: () => void; isDrawer?: boolean }) 
                 const isSelected = () => selectedId() === item().id;
                 const isWorking = () =>
                   item().status === "running" ||
-                  (previewBusy() && isSelected() && activeTool() === "cut");
+                  (previewBusy() && isSelected() && workspaceMode() === "tool" && activeTool() === "cut") ||
+                  (workflowPreviewBusy() && isSelected() && workspaceMode() === "workflow");
                 const savingsBadge = () => {
+                  if (item().workflowBadge) return item().workflowBadge;
                   const orig = item().info?.byteSize ?? 0;
                   const out =
                     item().compressPreviewResult?.outBytes ??

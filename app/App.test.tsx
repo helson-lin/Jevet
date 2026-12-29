@@ -133,6 +133,50 @@ function stubbedModules(activeEp = "coreml") {
       "JeveCore.revealInFolder": async () => true,
       "JeveCore.readClipboardImage": async () => null,
       "JeveCore.copyImageToClipboard": async () => true,
+      "JeveCore.runWorkflowFile": async (
+        _inPath: string,
+        _outDir: string,
+        outStem: string,
+        _cachedMask: string | null,
+        workflowJson: string,
+      ) => {
+        const parsed = JSON.parse(workflowJson) as {
+          steps: Array<{ type: string; enabled?: boolean; specs?: Array<{ label: string; canvasW: number; canvasH: number; format: string }> }>;
+        };
+        const multiStep = parsed.steps.find((s) => s.type === "multi" && s.enabled !== false);
+        const outputs = multiStep?.specs?.length
+          ? multiStep.specs.map((sp, i) => ({
+              path: `/mock/preview/${outStem}-m${i}.${sp.format || "png"}`,
+              label: sp.label || `Spec ${i + 1}`,
+              format: sp.format || "png",
+              outW: sp.canvasW || 800,
+              outH: sp.canvasH || 800,
+              outBytes: 42_000 + i * 10_000,
+              usedQuality: 85,
+              hitBudget: true,
+            }))
+          : [
+              {
+                path: `/mock/preview/${outStem}-wf.jpeg`,
+                label: "final",
+                format: "jpeg",
+                outW: 800,
+                outH: 800,
+                outBytes: 38_400,
+                usedQuality: 86,
+                hitBudget: true,
+              },
+            ];
+        return {
+          origW: 1000,
+          origH: 667,
+          origBytes: 138_435,
+          maskPath: "/mock/preview/wf-mask.png",
+          activeEp,
+          elapsedMs: 24.5,
+          outputs,
+        };
+      },
     },
   };
 }
@@ -737,11 +781,11 @@ test("symmetric 3-column workbench aligns flush top/bottom and preserves Export 
   expect(app.shows("id:header-export-cta")).toBe(false);
 });
 
-test("recipes, two-stage cutout compose, compress target budget, and export delivery options work end-to-end", async () => {
-  const composeCalls: Array<Record<string, unknown>> = [];
+test("custom workflows, step-through preview, multi-spec fan-out, compress budget, and export delivery work end-to-end", async () => {
+  const wfCalls: Array<{ previewMode: boolean; upTo: string | null; stepCount: number }> = [];
   const compressCalls: Array<Record<string, unknown>> = [];
   const stubs = stubbedModules();
-  const baseCompose = stubs["jevet-native"]["JeveCore.composeCutoutFile"];
+  const baseRunWf = stubs["jevet-native"]["JeveCore.runWorkflowFile"];
   const baseCompress = stubs["jevet-native"]["JeveCore.compressFile"];
 
   const app = await open("./App.tsx", {
@@ -753,14 +797,24 @@ test("recipes, two-stage cutout compose, compress target budget, and export deli
       ...stubs,
       "jevet-native": {
         ...stubs["jevet-native"],
-        "JeveCore.composeCutoutFile": async (
-          _inPath: string,
-          _maskPath: string,
-          _outPath: string,
-          opts: Record<string, unknown>,
+        "JeveCore.runWorkflowFile": async (
+          inPath: string,
+          outDir: string,
+          outStem: string,
+          cachedMask: string | null,
+          workflowJson: string,
         ) => {
-          composeCalls.push(opts);
-          return baseCompose();
+          const parsed = JSON.parse(workflowJson) as {
+            previewMode: boolean;
+            previewUpToStepId: string | null;
+            steps: unknown[];
+          };
+          wfCalls.push({
+            previewMode: parsed.previewMode,
+            upTo: parsed.previewUpToStepId,
+            stepCount: parsed.steps.length,
+          });
+          return baseRunWf(inPath, outDir, outStem, cachedMask, workflowJson);
         },
         "JeveCore.compressFile": async (
           _inPath: string,
@@ -776,27 +830,51 @@ test("recipes, two-stage cutout compose, compress target budget, and export deli
 
   await app.dropFiles("id:stage-card", ["file:///Users/lin/sku.png"]);
   await app.waitFor("1000 × 667 px");
-  await app.waitUntil(() => composeCalls.length >= 1);
 
-  // Apply built-in Taobao 800 White recipe -> switches to 800x800 white + shadow + trim + <=500KB
-  await app.press("id:recipes-toggle-btn");
-  await app.press("id:recipe-taobao-800");
-  await app.waitUntil(() => composeCalls.some((c) => c.canvasW === 800 && c.trim === true));
-  await app.waitFor("id:cutout-side-by-side");
-
-  // Open Export dialog and verify delivery options + recipe budget badge
+  // 1. Open Export dialog in single-tool mode and verify delivery options
   await app.press("导出图片");
-  await app.waitFor("≤500KB");
   await app.press("id:export-delivery-toggle");
   await app.waitFor("id:export-naming-input");
   await app.press("取消");
 
-  // Switch to Compress -> enable Target size budget mode (≤200K) and verify compressFile receives maxBytes
+  // 2. Switch to Compress -> enable Target size budget mode (≤200K) and verify compressFile receives maxBytes
   await app.press("图片压缩");
   await app.press("id:compress-mode-budget");
   await app.press("id:compress-budget-200");
   await app.waitUntil(() => compressCalls.some((c) => c.maxBytes === 200 * 1024));
   await app.waitFor("id:compress-stage-badge");
+
+  // 3. Enter Custom Workflow mode via independent left-sidebar menu item -> renders Visual Workflow Canvas
+  await app.press("id:nav-workflow");
+  await app.waitFor("id:workflow-flow-graph");
+  await app.waitFor("id:workflow-inspector-card");
+  await app.waitFor("id:workflow-checkpoint-hud");
+  await app.waitUntil(() => wfCalls.some((c) => c.previewMode && c.stepCount === 3));
+  await app.waitFor("id:workflow-telemetry-hud");
+
+  // Verify equal-height flush alignment in Workflow mode
+  const stage = app.layout("id:stage-card")!;
+  const wfInsp = app.layout("id:workflow-inspector-card")!;
+  expect(Math.abs(stage.y - wfInsp.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs((stage.y + stage.height) - (wfInsp.y + wfInsp.height))).toBeLessThanOrEqual(1);
+
+  // 4. Step-through preview: pin Step 1 (cutout) right on the visual flow node
+  await app.press("id:wf-pin-s-cut");
+  await app.waitUntil(() => wfCalls.some((c) => c.previewMode && c.upTo === "s-cut"));
+
+  // 5. Switch to 1-to-3 Social Multi-Spec workflow via canvas quick-switch tab -> renders full-stage multi-spec grid
+  await app.press("id:wf-tab-wf-social-multi");
+  await app.waitFor("id:workflow-multi-grid");
+  await app.waitFor("id:workflow-flow-graph");
+
+  // 6. Open Workflow JSON Share/Import modal
+  await app.press("id:wf-share-json-btn");
+  await app.waitFor("id:wf-json-input");
+  await app.press("id:wf-json-import-btn");
+
+  // 7. Run workflow on current image (previewMode: false)
+  await app.press("id:wf-run-btn");
+  await app.waitUntil(() => wfCalls.some((c) => !c.previewMode));
 });
 
 test("startup runs quiet update check and Settings triggers interactive promptForUpdate", async () => {
@@ -812,7 +890,7 @@ test("startup runs quiet update check and Settings triggers interactive promptFo
         promptForUpdate: async (opts?: { quiet?: boolean | null; locale?: string | null }) => {
           promptCalls.push({ quiet: opts?.quiet, locale: opts?.locale });
         },
-        shellInfo: () => ({ version: "0.2.0", build: 1, nshVersion: "0.11.1", packages: false }),
+        shellInfo: () => ({ version: "0.3.0", build: 2, nshVersion: "0.11.1", packages: false }),
       },
     },
   });

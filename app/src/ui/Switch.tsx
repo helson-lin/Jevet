@@ -10,6 +10,7 @@ export function Switch(props: {
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   compact?: boolean;
+  dense?: boolean;
   class?: string;
 }) {
   const control = (
@@ -18,11 +19,34 @@ export function Switch(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label ?? "Toggle"}
       onChange={({ checked }) => props.onChange(checked)}
-      class="flex-row items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring"
-      trackClass={`h-5 w-9 flex-row items-center rounded-full bg-input p-0.5 checked:bg-primary disabled:opacity-50 ${motion.switchTrack}`}
-      thumbClass={`size-4 rounded-full bg-white checked:bg-primary-foreground shadow-xs checked:translate-x-4 ${motion.switchThumb}`}
+      class="flex-row items-center rounded-full shrink-0 focus-visible:ring-2 focus-visible:ring-ring"
+      trackClass={
+        props.dense
+          ? `h-4.5 w-8 flex-row items-center rounded-full bg-input p-0.5 checked:bg-primary disabled:opacity-50 ${motion.switchTrack}`
+          : `h-5 w-9 flex-row items-center rounded-full bg-input p-0.5 checked:bg-primary disabled:opacity-50 ${motion.switchTrack}`
+      }
+      thumbClass={
+        props.dense
+          ? `size-3.5 rounded-full bg-white checked:bg-primary-foreground shadow-xs checked:translate-x-3.5 ${motion.switchThumb}`
+          : `size-4 rounded-full bg-white checked:bg-primary-foreground shadow-xs checked:translate-x-4 ${motion.switchThumb}`
+      }
     />
   );
+
+  if (props.dense) {
+    return (
+      <View class={`min-h-6 flex-row items-center justify-between gap-2 ${props.class ?? ""}`}>
+        <If when={props.label}>
+          {(lbl) => (
+            <Text class="flex-1 min-w-0 truncate text-xs font-medium text-foreground">
+              {lbl()}
+            </Text>
+          )}
+        </If>
+        {control}
+      </View>
+    );
+  }
 
   if (props.compact) {
     return (

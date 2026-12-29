@@ -6,8 +6,8 @@
     "windows": "assets/icons/logo.svg",
     "linux": "assets/icons/logo.svg"
   },
-  "version": "0.2.0",
-  "build": 1,
+  "version": "0.3.0",
+  "build": 2,
   "theme": "theme.json",
   "updater": {
     "github": "helson-lin/Jevet",

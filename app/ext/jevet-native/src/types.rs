@@ -377,3 +377,43 @@ pub struct ExpandedFile {
     /// Relative directory under the dropped folder (empty string for directly selected files).
     pub relative_dir: String,
 }
+
+/// One generated output artifact from executing a custom multi-step workflow.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct WorkflowOutputFile {
+    /// Absolute file path written on disk.
+    pub path: String,
+    /// Human-readable spec label (e.g. `"800×800 白底"` or `"final"`).
+    pub label: String,
+    /// Canonical lowercase output format (`"jpeg"`, `"webp"`, `"png"`, `"ico"`, etc.).
+    pub format: String,
+    /// Output width in pixels.
+    pub out_w: u32,
+    /// Output height in pixels.
+    pub out_h: u32,
+    /// Encoded file size in bytes.
+    pub out_bytes: u64,
+    /// Actual lossy quality used (`0` when lossless).
+    pub used_quality: u32,
+    /// Whether target byte budget (`max_bytes`) was satisfied.
+    pub hit_budget: bool,
+}
+
+/// Summary returned by `JeveCore.runWorkflowFile`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+pub struct WorkflowRunResult {
+    /// Source image width.
+    pub orig_w: u32,
+    /// Source image height.
+    pub orig_h: u32,
+    /// Source file byte size.
+    pub orig_bytes: u64,
+    /// Cached grayscale mask PNG path if cutout ran or was reused.
+    pub mask_path: String,
+    /// Active ONNX execution provider if cutout ran (`""` if CPU-only workflow).
+    pub active_ep: String,
+    /// Total pipeline elapsed time in milliseconds.
+    pub elapsed_ms: f64,
+    /// One or more output files produced by the pipeline (multiple for 1-to-N multi-spec).
+    pub outputs: Vec<WorkflowOutputFile>,
+}

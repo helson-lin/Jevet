@@ -10,8 +10,9 @@ import {
   type ModelStatus,
   type RemoveBgOptions,
   type RemoveBgResult,
+  type WorkflowOutputFile,
 } from "jevet-native";
-import { batch, setColorScheme, signal, Storage } from "nsh";
+import { batch, Image, setColorScheme, signal, Storage } from "nsh";
 import { promptForUpdate, shellInfo } from "nsh/updater";
 import { DEFAULT_PROVIDER, type ExecutionProvider, GPU_PROVIDER, normalizeProvider } from "../executionProvider";
 import { uriToLocalPath } from "../fileUri";
@@ -19,6 +20,7 @@ import { type I18nKey, type Locale, locale, t } from "../i18n";
 import { easeLayout } from "../ui/motion";
 
 export type ToolKind = "cut" | "compress" | "convert" | "resize";
+export type WorkspaceMode = "tool" | "workflow";
 export type ResizeMode = "pixels" | "percent";
 export type ResizeFit = "fill" | "cover" | "contain";
 export type ResizeAxis = "w" | "h" | "max";
@@ -372,6 +374,9 @@ export interface QueueItem {
   compressPreviewPath: string | null;
   compressPreviewKey: string;
   compressPreviewResult: CompressResult | null;
+  workflowPreviewOutputs?: WorkflowOutputFile[];
+  workflowPreviewKey?: string;
+  workflowBadge?: string;
   lastOutputPath: string | null;
   lastCompressResult: CompressResult | null;
   status: TaskState;
@@ -440,6 +445,21 @@ function safeTempPreviewDir(): string {
   }
 }
 
+let onWorkflowPreviewNeeded: ((itemId: string) => void) | null = null;
+let onWorkflowBootstrap: (() => Promise<void>) | null = null;
+
+export function registerWorkflowHooks(hooks: {
+  onPreviewNeeded: (itemId: string) => void;
+  onBootstrap: () => Promise<void>;
+}): void {
+  onWorkflowPreviewNeeded = hooks.onPreviewNeeded;
+  onWorkflowBootstrap = hooks.onBootstrap;
+}
+
+export function getTempPreviewDir(): string {
+  return safeTempPreviewDir();
+}
+
 export function basenameOf(filePath: string): string {
   const norm = filePath.replace(/\\/g, "/");
   const idx = norm.lastIndexOf("/");
@@ -496,6 +516,7 @@ function timestampNow(): string {
 // ---- Workspace State (single-owner module-level store) ----
 
 export const activeTool = signal<ToolKind>("cut");
+export const workspaceMode = signal<WorkspaceMode>("tool");
 export const sidebarOpen = signal(true);
 export const inspectorOpen = signal(true);
 export const drawerOpen = signal(false);
@@ -1256,6 +1277,9 @@ export async function bootstrapStore(): Promise<void> {
       const parsed = JSON.parse(rawRecipes) as RecipePreset[];
       if (Array.isArray(parsed)) customRecipes.set(parsed);
     }
+    if (onWorkflowBootstrap) {
+      await onWorkflowBootstrap();
+    }
   } catch (err) {
     appendLog("warn", "Bootstrap", `Could not read saved settings: ${String(err)}`);
   }
@@ -1609,7 +1633,9 @@ export async function addFiles(
   }
 
   // Trigger live preview automatically
-  if (activeTool() === "cut" && coreStatus().ortInitialized && isModelDownloaded(settings().selectedModel)) {
+  if (workspaceMode() === "workflow") {
+    onWorkflowPreviewNeeded?.(fresh[0].id);
+  } else if (activeTool() === "cut" && coreStatus().ortInitialized && isModelDownloaded(settings().selectedModel)) {
     void generateCutoutPreview(fresh[0].id);
   } else if (activeTool() === "compress") {
     scheduleCompressPreview(fresh[0].id, 60);
@@ -1627,7 +1653,9 @@ export function selectItem(id: string): void {
       resizeHeight.set(target.info.height);
     }
   });
-  if (
+  if (workspaceMode() === "workflow") {
+    onWorkflowPreviewNeeded?.(target.id);
+  } else if (
     activeTool() === "cut" &&
     coreStatus().ortInitialized &&
     isModelDownloaded(settings().selectedModel)
@@ -1697,6 +1725,7 @@ export function setTool(kind: ToolKind): void {
   batch(() => {
     edgeEditorOpen.set(false);
     focusMode.set(false);
+    workspaceMode.set("tool");
     activeTool.set(kind);
   });
   const cur = currentItem();
@@ -1844,17 +1873,22 @@ export async function saveCustomRecipe(name?: string): Promise<void> {
 }
 
 export async function pasteFromClipboard(): Promise<void> {
-  if (typeof JeveCore.readClipboardImage !== "function") {
-    showToast(t("clipboardEmpty"), "info");
-    return;
-  }
+  const native = JeveCore as typeof JeveCore & {
+    readClipboardImages?: () => Promise<string[]>;
+  };
   try {
-    const path = await JeveCore.readClipboardImage();
-    if (!path) {
+    let paths: string[] = [];
+    if (typeof native.readClipboardImages === "function") {
+      paths = (await native.readClipboardImages()) ?? [];
+    } else if (typeof JeveCore.readClipboardImage === "function") {
+      const single = await JeveCore.readClipboardImage();
+      if (single) paths = [single];
+    }
+    if (paths.length === 0) {
       showToast(t("clipboardEmpty"), "info");
       return;
     }
-    await addFiles([path]);
+    await addFiles(paths);
   } catch (err) {
     showToast(String(err), "error");
   }
@@ -1866,7 +1900,9 @@ export async function copyCurrentResultToClipboard(): Promise<void> {
   if (typeof JeveCore.copyImageToClipboard !== "function") return;
   const kind = activeTool();
   let targetPath = cur.inputPath;
-  if (kind === "cut" && cur.previewCutoutPath) {
+  if (workspaceMode() === "workflow" && cur.workflowPreviewOutputs?.[0]?.path) {
+    targetPath = cur.workflowPreviewOutputs[0].path;
+  } else if (kind === "cut" && cur.previewCutoutPath) {
     targetPath = cur.previewCutoutPath;
   } else if (kind === "compress" && cur.compressPreviewPath) {
     targetPath = cur.compressPreviewPath;
@@ -2016,6 +2052,18 @@ export function scheduleCutoutRecompose(itemId?: string, delayMs = 90): void {
   }, delayMs);
 }
 
+export async function prefetchPreviewImage(path: string): Promise<void> {
+  if (!path) return;
+  try {
+    const fn = (Image as unknown as { prefetch?: (s: string) => Promise<void> }).prefetch;
+    if (typeof fn === "function") {
+      await fn(path);
+    }
+  } catch {
+    // Ignore in headless tests where mock preview paths do not exist on disk
+  }
+}
+
 export async function generateCutoutPreview(itemId?: string): Promise<void> {
   const targetId = itemId ?? currentItem()?.id;
   if (!targetId) return;
@@ -2041,8 +2089,11 @@ export async function generateCutoutPreview(itemId?: string): Promise<void> {
   const hasTwoStage =
     typeof JeveCore.inferMaskFile === "function" &&
     typeof JeveCore.composeCutoutFile === "function";
+  const needsMaskInference = !hasTwoStage || !item.maskPath || item.maskKey !== mKey;
 
-  previewBusy.set(true);
+  if (needsMaskInference) {
+    previewBusy.set(true);
+  }
   try {
     if (hasTwoStage) {
       let maskPath = item.maskPath;
@@ -2093,6 +2144,8 @@ export async function generateCutoutPreview(itemId?: string): Promise<void> {
       const composeOpts = currentComposeOptions(false, "png");
       const cRes = await JeveCore.composeCutoutFile(item.inputPath, maskPath, outPath, composeOpts);
       if (mySeq !== cutoutComposeSeq) return;
+      await prefetchPreviewImage(outPath);
+      if (mySeq !== cutoutComposeSeq) return;
       queue.update((list) =>
         list.map((x) =>
           x.id === item.id
@@ -2133,6 +2186,8 @@ export async function generateCutoutPreview(itemId?: string): Promise<void> {
         useGpu: useGpuEnabled(cfg.selectedModel),
       });
       if (mySeq !== cutoutComposeSeq) return;
+      await prefetchPreviewImage(outPath);
+      if (mySeq !== cutoutComposeSeq) return;
       queue.update((list) =>
         list.map((x) =>
           x.id === item.id
@@ -2161,7 +2216,7 @@ export async function generateCutoutPreview(itemId?: string): Promise<void> {
     appendLog("error", "Cutout", `Preview failed for ${item.fileName}: ${msg}`);
     showToast(msg, "error");
   } finally {
-    if (mySeq === cutoutComposeSeq) {
+    if (needsMaskInference && mySeq === cutoutComposeSeq) {
       previewBusy.set(false);
     }
   }
@@ -2214,6 +2269,8 @@ export async function generateCompressPreview(itemId?: string): Promise<void> {
   const outPath = joinPath(safeTempPreviewDir(), `${item.id}-cmp-${Date.now()}.${fmt}`);
   try {
     const res = await JeveCore.compressFile(item.inputPath, outPath, buildCompressOptionsFor(fmt));
+    if (mySeq !== compressPreviewSeq) return;
+    await prefetchPreviewImage(outPath);
     if (mySeq !== compressPreviewSeq) return;
     queue.update((list) =>
       list.map((x) =>

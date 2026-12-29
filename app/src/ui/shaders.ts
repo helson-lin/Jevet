@@ -187,3 +187,83 @@ fn shade(uv: vec2f) -> vec4f {
   return vec4f(select(b, a, parity == 0u), 1.0);
 }
 `;
+
+/**
+ * Architectural 18px studio dot-grid shader for the Visual Workflow Pipeline Canvas.
+ */
+export const DOT_GRID_DARK_WGSL = /* wgsl */ `
+fn shade(uv: vec2f) -> vec4f {
+  let px = uv * nsh.size;
+  let step_px = 18.0;
+  let cell = fract(px / step_px) * step_px - vec2f(step_px * 0.5);
+  let d = length(cell);
+  let dot_a = 1.0 - smoothstep(0.85, 1.45, d);
+  let bg = vec3f(0.098, 0.102, 0.118);   // #191a1e
+  let fg = vec3f(0.220, 0.228, 0.262);   // #383a43
+  return vec4f(mix(bg, fg, dot_a), 1.0);
+}
+`;
+
+export const DOT_GRID_LIGHT_WGSL = /* wgsl */ `
+fn shade(uv: vec2f) -> vec4f {
+  let px = uv * nsh.size;
+  let step_px = 18.0;
+  let cell = fract(px / step_px) * step_px - vec2f(step_px * 0.5);
+  let d = length(cell);
+  let dot_a = 1.0 - smoothstep(0.85, 1.45, d);
+  let bg = vec3f(0.968, 0.970, 0.980);   // #f7f7fa
+  let fg = vec3f(0.805, 0.816, 0.848);   // #cdd0d8
+  return vec4f(mix(bg, fg, dot_a), 1.0);
+}
+`;
+
+const HSV_HELPER_WGSL = /* wgsl */ `
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> vec3f {
+  let k = vec3f(1.0, 2.0 / 3.0, 1.0 / 3.0);
+  let p = abs(fract(vec3f(h) + k) * 6.0 - 3.0);
+  return v * mix(vec3f(1.0), clamp(p - 1.0, vec3f(0.0), vec3f(1.0)), s);
+}
+`;
+
+/**
+ * 2D Saturation × Brightness spectrum shader for the custom color picker.
+ */
+export const COLOR_SV_WGSL = /* wgsl */ `
+struct Uniforms {
+  hue: f32,
+}
+${HSV_HELPER_WGSL}
+
+fn shade(uv: vec2f) -> vec4f {
+  let s = clamp(uv.x, 0.0, 1.0);
+  let v = clamp(1.0 - uv.y, 0.0, 1.0);
+  return vec4f(hsv_to_rgb(uniforms.hue, s, v), 1.0);
+}
+`;
+
+/**
+ * 1D full-spectrum rainbow Hue slider bar shader.
+ */
+export const COLOR_HUE_WGSL = /* wgsl */ `
+${HSV_HELPER_WGSL}
+
+fn shade(uv: vec2f) -> vec4f {
+  return vec4f(hsv_to_rgb(clamp(uv.x, 0.0, 1.0), 1.0, 1.0), 1.0);
+}
+`;
+
+/**
+ * Conical rainbow color-wheel swatch icon shader (macOS / Figma style).
+ */
+export const COLOR_WHEEL_ICON_WGSL = /* wgsl */ `
+${HSV_HELPER_WGSL}
+
+fn shade(uv: vec2f) -> vec4f {
+  let p = (uv - 0.5) * 2.0;
+  let r = length(p);
+  let alpha = 1.0 - smoothstep(0.88, 1.0, r);
+  let angle = fract((atan2(p.y, p.x) / 6.2831853) + 1.0);
+  let col = hsv_to_rgb(angle, clamp(r * 1.15, 0.0, 1.0), 1.0);
+  return vec4f(col, alpha);
+}
+`;

@@ -35,8 +35,18 @@ import {
   resizeWidth,
   settings,
   splitPos,
+  workspaceMode,
   zoomLevel,
 } from "../store/appStore";
+import {
+  activeWorkflow,
+  currentWorkflowOutputs,
+  setWorkflowPreviewCheckpoint,
+  STEP_META,
+  workflowChangesGeometry,
+  workflowPreviewBusy,
+  workflowPreviewUpTo,
+} from "../store/workflowStore";
 import {
   Button,
   CHECKERBOARD_DARK_WGSL,
@@ -48,6 +58,7 @@ import {
   Icon,
   motion,
   Spinner,
+  StableImage,
   tip,
 } from "../ui";
 
@@ -59,10 +70,31 @@ export function Stage(props: { onPickFiles: () => void }) {
   let lastRevealItemId = "";
 
   const item = () => currentItem();
-  const isCutout = () => activeTool() === "cut" && !!item();
-  const isCompress = () => activeTool() === "compress" && !!item();
+  const isWorkflow = () => workspaceMode() === "workflow" && !!item();
+  const isCutout = () => workspaceMode() === "tool" && activeTool() === "cut" && !!item();
+  const isCompress = () => workspaceMode() === "tool" && activeTool() === "compress" && !!item();
   const hasCutoutImg = () => !!item()?.previewCutoutPath;
   const hasCompressImg = () => !!item()?.compressPreviewPath;
+  const wfOutputs = () => (isWorkflow() ? currentWorkflowOutputs() : []);
+  const hasWfImg = () => wfOutputs().length > 0 && workflowPreviewUpTo() !== "orig";
+  const isWfMulti = () =>
+    isWorkflow() && wfOutputs().length > 1 && previewMode() !== "source" && workflowPreviewUpTo() !== "orig" && !holdOriginal();
+  const isWfSideBySide = () =>
+    isWorkflow() &&
+    wfOutputs().length === 1 &&
+    workflowPreviewUpTo() !== "orig" &&
+    workflowChangesGeometry(activeWorkflow(), workflowPreviewUpTo()) &&
+    previewMode() === "compare" &&
+    !holdOriginal();
+  const showWfCurtain = () =>
+    isWorkflow() &&
+    wfOutputs().length === 1 &&
+    workflowPreviewUpTo() !== "orig" &&
+    !workflowChangesGeometry(activeWorkflow(), workflowPreviewUpTo()) &&
+    previewMode() === "compare" &&
+    !holdOriginal();
+  const showWfResultOnly = () =>
+    isWorkflow() && wfOutputs().length === 1 && workflowPreviewUpTo() !== "orig" && previewMode() === "result" && !holdOriginal();
 
   const isSideBySideCutout = () =>
     isCutout() &&
@@ -81,7 +113,7 @@ export function Stage(props: { onPickFiles: () => void }) {
   const showCompressCurtain = () =>
     isCompress() && hasCompressImg() && previewMode() === "compare" && !holdOriginal();
 
-  const showCurtain = () => showCutoutCurtain() || showCompressCurtain();
+  const showCurtain = () => showCutoutCurtain() || showCompressCurtain() || showWfCurtain();
 
   const showCutoutResultOnly = () =>
     isCutout() && hasCutoutImg() && previewMode() === "result" && !holdOriginal();
@@ -182,7 +214,7 @@ export function Stage(props: { onPickFiles: () => void }) {
           const scale = () => zoomLevel() / 100;
           const bgHex = () => currentBgHex();
           const splitPx = () => Math.round((stageWidth() * splitPos()) / 100);
-          const scanning = () => isCutout() && previewBusy();
+          const scanning = () => (isCutout() && previewBusy()) || (isWorkflow() && workflowPreviewBusy());
 
           const resizeComp = () => computeResizeForItem(cur());
 
@@ -337,7 +369,7 @@ export function Stage(props: { onPickFiles: () => void }) {
           const revealValue = () => {
             const c = cur();
             return isCutout() && c.previewCutoutPath
-              ? `cutout:${c.previewCutoutPath}`
+              ? `cutout:${c.id}:${c.maskKey}`
               : `source:${c.id}`;
           };
           const revealSource = () => {
@@ -351,6 +383,9 @@ export function Stage(props: { onPickFiles: () => void }) {
 
           const rightImageSrc = () => {
             const c = cur();
+            if ((showWfCurtain() || showWfResultOnly()) && hasWfImg()) {
+              return wfOutputs()[0].path;
+            }
             if ((showCutoutCurtain() || showCutoutResultOnly()) && c.previewCutoutPath) {
               return c.previewCutoutPath;
             }
@@ -360,12 +395,31 @@ export function Stage(props: { onPickFiles: () => void }) {
             return c.inputPath;
           };
 
+          const wfTelemetry = () => {
+            if (!isWorkflow()) return null;
+            const outs = wfOutputs();
+            if (outs.length === 0) return null;
+            if (outs.length > 1) {
+              return { text: `${outs.length} ${t("specsCountSuffix")}`, delta: "" };
+            }
+            const o = outs[0];
+            const orig = cur().info?.byteSize ?? 0;
+            const delta = orig > 0 ? Math.round(((o.outBytes - orig) / orig) * 100) : 0;
+            return {
+              text: `${o.outW}×${o.outH} · ${o.format.toUpperCase()} · ${formatBytes(o.outBytes)}`,
+              delta: delta < 0 ? `${delta}%` : "",
+            };
+          };
+
           return (
             <View class="flex-1 relative items-center justify-center overflow-hidden">
-              {/* Side-by-Side Dual Artboard Compare (when Trim or E-commerce Canvas Framing is active) */}
+              {/* Multi-Spec Fan-Out Grid (1-to-N Workflow Output Preview) */}
               <If
-                when={isSideBySideCutout()}
+                when={isWfMulti()}
                 else={
+                  <If
+                    when={isSideBySideCutout() || isWfSideBySide()}
+                    else={
                   <ShaderTransition
                     value={revealValue()}
                     duration={560}
@@ -393,7 +447,7 @@ export function Stage(props: { onPickFiles: () => void }) {
                           when={resizeVisual()}
                           else={
                             <View class="size-full items-center justify-center relative">
-                              <Image
+                              <StableImage
                                 src={rightImageSrc()}
                                 class="size-full object-contain"
                                 style={{ transform: [{ scale: scale() }] }}
@@ -565,7 +619,7 @@ export function Stage(props: { onPickFiles: () => void }) {
                             class="h-full items-center justify-center p-4 pb-14"
                             style={{ width: stageWidth() }}
                           >
-                            <Image
+                            <StableImage
                               src={cur().inputPath}
                               class="size-full object-contain"
                               style={{ transform: [{ scale: scale() }] }}
@@ -601,8 +655,8 @@ export function Stage(props: { onPickFiles: () => void }) {
                         class="absolute inset-0 pointer-events-none"
                       />
                     </If>
-                    <Image
-                      src={cur().previewCutoutPath!}
+                    <StableImage
+                      src={isWfSideBySide() ? wfOutputs()[0].path : cur().previewCutoutPath!}
                       class="size-full object-contain"
                       style={{ transform: [{ scale: scale() }] }}
                     />
@@ -610,10 +664,134 @@ export function Stage(props: { onPickFiles: () => void }) {
                       <View class="absolute inset-[7.5%] rounded-md border border-dashed border-primary/70 pointer-events-none" />
                     </If>
                     <View class="absolute top-2.5 right-2.5 rounded-md bg-black/55 px-2 py-0.5">
-                      <Text class="text-[11px] font-medium text-white">{t("after")}</Text>
+                      <Text class="text-[11px] font-medium text-white">{t("result")}</Text>
                     </View>
                   </View>
                 </View>
+              </If>
+                }
+              >
+                {/* 1-to-N Multi-Spec Fan-Out Grid */}
+                <View
+                  testID="workflow-multi-grid"
+                  class="flex-1 w-full flex-row items-center justify-center gap-3 p-6 pt-16 pb-16"
+                >
+                  <Each of={wfOutputs()} key="index">
+                    {(o) => (
+                      <View class="flex-1 max-w-52 rounded-xl border border-border bg-card p-2.5 gap-2 shadow-md">
+                        <View class="h-44 w-full overflow-hidden rounded-lg border border-border bg-surface-inset items-center justify-center p-2">
+                          <StableImage src={o().path} class="size-full object-contain" />
+                        </View>
+                        <View class="gap-0.5">
+                          <Text class="truncate text-xs font-semibold text-foreground">
+                            {o().label}
+                          </Text>
+                          <Text
+                            class="truncate font-mono text-[10.5px] text-muted-foreground"
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
+                            {`${o().outW}×${o().outH} · ${o().format.toUpperCase()} · ${formatBytes(o().outBytes)}`}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+
+              {/* Top-Center HUD Stack: Workflow Checkpoint Breadcrumb + AI Processing Capsule (stacked vertically so they never overlap) */}
+              <If when={isWorkflow() || scanning()}>
+                <View class="absolute top-3 inset-x-0 items-center gap-2 pointer-events-none z-15">
+                  <If when={isWorkflow()}>
+                    <View
+                      testID="workflow-checkpoint-hud"
+                      class="flex-row items-center gap-1 rounded-xl border border-white/14 bg-black/70 px-1.5 py-1 shadow-md pointer-events-auto"
+                      style={{ backdropFilter: "blur(16px)" }}
+                    >
+                      <BaseButton
+                        testID="wf-cp-orig"
+                        onPress={() => setWorkflowPreviewCheckpoint("orig")}
+                        class={`h-6 rounded-md px-2 items-center justify-center ${
+                          workflowPreviewUpTo() === "orig" ? "bg-white/20" : "hover:bg-white/10"
+                        }`}
+                      >
+                        <Text class="text-[11px] font-medium text-white">{t("source")}</Text>
+                      </BaseButton>
+                      <Each of={activeWorkflow().steps} key={(s) => s.id}>
+                        {(step, idx) => {
+                          const isLast = () => idx() === activeWorkflow().steps.length - 1;
+                          const active = () =>
+                            workflowPreviewUpTo() === step().id ||
+                            (workflowPreviewUpTo() === null && isLast());
+                          return (
+                            <View class="flex-row items-center gap-1">
+                              <Text class="text-[10px] text-white/40">›</Text>
+                              <BaseButton
+                                testID={`wf-cp-${step().id}`}
+                                onPress={() =>
+                                  setWorkflowPreviewCheckpoint(isLast() ? null : step().id)
+                                }
+                                class={`h-6 flex-row items-center gap-1.5 rounded-md px-2 ${
+                                  active() ? "bg-white/20" : "hover:bg-white/10"
+                                } ${step().enabled ? "opacity-100" : "opacity-40"}`}
+                              >
+                                <View
+                                  class="size-1.5 rounded-full"
+                                  style={{ backgroundColor: STEP_META[step().type].color }}
+                                />
+                                <Text class="text-[11px] font-medium text-white whitespace-nowrap">
+                                  {`${idx() + 1}. ${t(STEP_META[step().type].labelKey)}`}
+                                </Text>
+                              </BaseButton>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </If>
+
+                  <If when={scanning()}>
+                    <View
+                      class="h-8.5 flex-row items-center gap-2 rounded-full border border-white/15 bg-black/62 px-3.5 shadow-lg"
+                      style={{ backdropFilter: "blur(18px)" }}
+                    >
+                      <DitherOrb size={18} />
+                      <Text class="text-xs font-medium text-white whitespace-nowrap">
+                        {isWorkflow() ? t("processingImage") : t("cuttingBgTitle")}
+                      </Text>
+                      <View class="h-3 w-px bg-white/20" />
+                      <Text
+                        class="text-[11px] text-white/75 whitespace-nowrap"
+                        style={{ fontVariant: ["tabular-nums"] }}
+                      >
+                        {`${modelMetaFor(settings().selectedModel).name} · ${PROVIDER_NAMES[settings().ep]}`}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              </If>
+
+              {/* Workflow Telemetry HUD */}
+              <If when={wfTelemetry()}>
+                {(tel) => (
+                  <View
+                    testID="workflow-telemetry-hud"
+                    class="absolute top-12.5 right-3.5 h-7 flex-row items-center gap-1.5 rounded-lg border border-white/14 bg-black/68 px-2.5 z-14"
+                    style={{ backdropFilter: "blur(14px)" }}
+                  >
+                    <Text
+                      class="font-mono text-[11px] text-white whitespace-nowrap"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {tel().text}
+                    </Text>
+                    <If when={tel().delta}>
+                      <Text class="font-mono text-[11px] font-semibold text-success whitespace-nowrap">
+                        {tel().delta}
+                      </Text>
+                    </If>
+                  </View>
+                )}
               </If>
 
               {/* Compare Divider Line + Circular Handle + Interactive Slider */}
@@ -790,27 +968,7 @@ export function Stage(props: { onPickFiles: () => void }) {
                 </View>
               </If>
 
-              {/* Compact Frosted-Glass AI Processing Capsule */}
-              <If when={scanning()}>
-                <View class="absolute top-3.5 inset-x-0 flex-row justify-center pointer-events-none">
-                  <View
-                    class="h-9 flex-row items-center gap-2.5 rounded-full border border-white/15 bg-black/62 px-3.5 shadow-lg"
-                    style={{ backdropFilter: "blur(18px)" }}
-                  >
-                    <DitherOrb size={20} />
-                    <Text class="text-xs font-medium text-white whitespace-nowrap">
-                      {t("cuttingBgTitle")}
-                    </Text>
-                    <View class="h-3 w-px bg-white/20" />
-                    <Text
-                      class="text-[11px] text-white/75 whitespace-nowrap"
-                      style={{ fontVariant: ["tabular-nums"] }}
-                    >
-                      {`${modelMetaFor(settings().selectedModel).name} · ${PROVIDER_NAMES[settings().ep]}`}
-                    </Text>
-                  </View>
-                </View>
-              </If>
+
 
               {/* Floating Zoom HUD Pill */}
               <View
