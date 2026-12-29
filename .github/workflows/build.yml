@@ -39,8 +39,9 @@ jobs:
             | sh -s -- --version "$BLOOD_VERSION"
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.blood/bin:$HOME/.nsh/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="$HOME/.blood/bin:$HOME/.local/bin:$HOME/.nsh/bin:$HOME/.cargo/bin:$PATH"
           blood --version
           nsh --version
           nsh component add macos-linker
@@ -240,7 +241,7 @@ jobs:
           fi
 
           curl -fsSL https://nsh.dev/install.sh | sh
-          export PATH="$HOME/.nsh/bin:$PATH"
+          export PATH="$HOME/.local/bin:$HOME/.nsh/bin:$PATH"
 
           KEY_FILE="$(mktemp)"
           chmod 600 "$KEY_FILE"
